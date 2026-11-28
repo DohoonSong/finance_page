@@ -57,7 +57,7 @@ class Recurring(Record):
     category: Text
     flow_type: Flow
     day: Annotated[StrictInt, Field(ge=1, le=31)]
-    amount: Money
+    amount: SignedMoney
     start_month: Month
     end_month: Month | Literal[''] = ''
     active: StrictBool = True

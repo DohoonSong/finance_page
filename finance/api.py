@@ -11,7 +11,7 @@ from .actuals import download_latest, monthly_actuals, publish
 from .auth import login_required
 from .deployment import deployment_config
 from .schema import AppError
-from .services import (CATEGORY_TABLES, DIVIDEND_GROUPS, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, copy_budget, create_dividend_batch, date_value, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, month_end, month_value, now, portfolio_summary, reopen, update_amount_batch, visible_settings, write_record)
+from .services import (CATEGORY_TABLES, DIVIDEND_GROUPS, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, copy_budget, create_dividend_batch, date_value, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
 from .store import GoogleSheets, operation
 
 bp = Blueprint('api', __name__, url_prefix='/api/v1')
@@ -69,6 +69,8 @@ def records(resource, identifier=None):
         rows = investment_rows(data, table) if table in CATEGORY_TABLES else data[table]
         if resource == 'budgets':
             rows = budget_rows(data, selected_month())
+        if resource == 'recurring-items':
+            rows = recurring_rows(data)
         if resource == 'holdings' and request.args.get('account_id'):
             rows = [r for r in rows if r['account_id'] == request.args['account_id']]
         if resource == 'dividends':
@@ -117,6 +119,18 @@ def budgets():
 def copy(month):
     value = body(('source_month', 'expected_version'))
     return ok(copy_budget(repository(), g.request_id, month_value(month), value.get('source_month'), value.get('expected_version')), 201)
+
+
+@bp.post('/budgets/<month>/save-template')
+def save_template(month):
+    body(())
+    return ok(save_recurring_from_budget(repository(), g.request_id, month_value(month)), 201)
+
+
+@bp.post('/budgets/<month>/load-template')
+def load_template(month):
+    body(())
+    return ok(load_recurring_budget(repository(), g.request_id, month_value(month)), 201)
 
 
 @bp.get('/assets')

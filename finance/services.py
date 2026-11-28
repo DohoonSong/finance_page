@@ -21,11 +21,12 @@ BUDGET_CATEGORY_PREFIX = 'budget_category/'
 BUDGET_CATEGORY_FIELDS = ('category_2', 'category_3')
 DIVIDEND_GROUPS = ('토스증권', 'ISA')
 DIVIDEND_GROUP_PREFIX = 'dividend_group/'
+RECURRING_SOURCE_PREFIX = 'recurring_source/'
 
 
 def visible_settings(data):
     return [row for row in data['settings']
-            if not str(row['key']).startswith((CATEGORY_PREFIX, BUDGET_CATEGORY_PREFIX, DIVIDEND_GROUP_PREFIX))]
+            if not str(row['key']).startswith((CATEGORY_PREFIX, BUDGET_CATEGORY_PREFIX, DIVIDEND_GROUP_PREFIX, RECURRING_SOURCE_PREFIX))]
 
 
 def budget_categories(data):
@@ -46,6 +47,14 @@ def budget_rows(data, month):
     categories = budget_categories(data)
     return [{**row, **dict(zip(BUDGET_CATEGORY_FIELDS, categories.get(row['budget_id'], ('', ''))))}
             for row in data['budget_items'] if row['month'] == month]
+
+
+def recurring_rows(data):
+    categories = budget_categories(data)
+    metadata = recurring_sources(data)
+    return [{**row, **dict(zip(BUDGET_CATEGORY_FIELDS, categories.get(row['recurring_id'], ('', '')))),
+             'note': metadata.get(row['recurring_id'], {}).get('note', '')}
+            for row in data['recurring_items']]
 
 
 def lease_budget(data, month):
@@ -535,6 +544,76 @@ def create_dividend_batch(repo, rid, payment_date, rows):
         return [operations], {'items': items}
 
     return repo.mutate(rid, ['dividends', 'batch', payment_date, rows], plan)
+
+
+def recurring_sources(data):
+    return {row['key'].removeprefix(RECURRING_SOURCE_PREFIX): json.loads(row['value'])
+            for row in data['settings'] if row['key'].startswith(RECURRING_SOURCE_PREFIX)}
+
+
+def save_recurring_from_budget(repo, rid, month):
+    def plan(raw, data):
+        copied = {entry['budget_id'] for entry in recurring_sources(data).values()}
+        source = budget_rows(data, month)
+        if not source:
+            raise AppError('선택한 달에 복사할 예산이 없습니다.')
+        stamp = now()
+        operations = []
+        template_row = len(raw['recurring_items']) + 1
+        settings_row = len(raw['settings']) + 1
+        count = 0
+        for row in source:
+            if row['budget_id'] in copied:
+                continue
+            identifier = str(uuid4())
+            template = validate_record('recurring_items', {
+                **{key: row[key] for key in ('item', 'category', 'flow_type', 'amount')},
+                'day': 1, 'start_month': month, 'active': True,
+            }, data)
+            template.update(recurring_id=identifier, updated_at=stamp, version=1)
+            operations.append(operation('recurring_items', template_row, template))
+            operations.append(operation('settings', settings_row, {
+                'key': RECURRING_SOURCE_PREFIX + identifier,
+                'value': json.dumps({'budget_id': row['budget_id'], 'note': row['note']}, ensure_ascii=False),
+                'value_type': 'json', 'description': '반복 예산 복사 원본', 'updated_at': stamp,
+            }))
+            values = tuple(row[key] for key in BUDGET_CATEGORY_FIELDS)
+            settings_row += 1
+            if any(values):
+                operations.append(budget_category_operation(settings_row, identifier, values, stamp))
+                settings_row += 1
+            template_row += 1
+            count += 1
+        return ([operations] if operations else []), {'created': count}
+
+    return repo.mutate(rid, ['save_recurring_from_budget', month], plan)
+
+
+def load_recurring_budget(repo, rid, month):
+    def plan(raw, data):
+        assert_open(data, 'budget_items', {'month': month})
+        if any(row['month'] == month for row in data['budget_items']):
+            raise AppError('대상 월에 예산이 이미 있습니다.', 409)
+        templates = [row for row in recurring_rows(data) if active(row) and row['start_month'] <= month
+                     and (not row['end_month'] or month <= row['end_month'])]
+        if not templates:
+            raise AppError('선택한 달에 적용할 반복 예산이 없습니다.')
+        operations = []
+        stamp = now()
+        settings_row = len(raw['settings']) + 1
+        for index, row in enumerate(templates, len(raw['budget_items']) + 1):
+            record = validate_record('budget_items', {
+                **{key: row[key] for key in ('item', 'category', 'flow_type', 'amount', 'note')}, 'month': month,
+            }, data)
+            record.update(budget_id=str(uuid4()), created_at=stamp, updated_at=stamp, version=1)
+            operations.append(operation('budget_items', index, record))
+            values = tuple(row[key] for key in BUDGET_CATEGORY_FIELDS)
+            if any(values):
+                operations.append(budget_category_operation(settings_row, record['budget_id'], values, stamp))
+                settings_row += 1
+        return [operations], {'created': len(templates)}
+
+    return repo.mutate(rid, ['load_recurring_budget', month], plan)
 
 
 def copy_budget(repo, rid, target, source, expected_version):

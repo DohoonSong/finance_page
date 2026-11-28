@@ -508,3 +508,33 @@ def test_dividend_batch_payment_date_respects_closing_and_refreshes_summary(send
     summary = client.get('/api/v1/dividend-summary?year=2026').json['data']
     assert [(row['month'], row['isa_gross_amount'], row['net_amount']) for row in summary] == [
         ('2026-12', 100, 90)]
+
+
+def test_month_budget_template_round_trip(send, client):
+    source = add(send, 'budgets', month='2026-11', category='생활/소비', category_2='식비',
+                 category_3='정산', item='환급', amount=-300, flow_type='expense', note='환급 메모')
+    add(send, 'recurring-items', item='종료 항목', category='생활/소비', flow_type='expense',
+        amount=10, day=1, start_month='2026-10', end_month='2026-11')
+    path = '/budgets/2026-11/save-template'
+    rid = str(uuid4())
+    result = send(path, {}, rid=rid)
+    assert result.json['data'] == {'created': 1}
+    assert send(path, {}, rid=rid).json == result.json
+    assert send(path, {}).json['data'] == {'created': 0}
+    templates = client.get('/api/v1/recurring-items').json['data']
+    template = next(row for row in templates if row['item'] == '환급')
+    assert (template['amount'], template['category_2'], template['category_3'], template['note']) == (
+        -300, '식비', '정산', '환급 메모')
+    assert send('/recurring-items/' + template['recurring_id'],
+                {'expected_version': 1, 'amount': -500}, 'PATCH').status_code == 200
+
+    path = '/budgets/2026-12/load-template'
+    assert send(path, {}).json['data'] == {'created': 1}
+    assert send(path, {}).status_code == 409
+    row, = client.get('/api/v1/budgets?month=2026-12').json['data']
+    assert row['budget_id'] != source['budget_id']
+    assert row['amount'] == -500
+    assert [row[k] for k in ('category', 'category_2', 'category_3', 'item', 'note', 'flow_type')] == [
+        source[k] for k in ('category', 'category_2', 'category_3', 'item', 'note', 'flow_type')]
+    original, = client.get('/api/v1/budgets?month=2026-11').json['data']
+    assert original['amount'] == -300

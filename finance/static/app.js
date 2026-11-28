@@ -559,11 +559,11 @@ function budgetPage({rows, recurring, summary}) {
  html+=panel('월별 예산 항목',table(expenseTotals,masked?['category','income_share']:['category','amount','income_share']),'',
   '소비·투자 배분·원금 상환의 수입 대비 비중입니다. 계좌 이체는 상세에서 확인할 수 있습니다.');
  html+=panel('상세 예산 항목',`<div id="budget-filters">${budgetFilterButtons(rows)}</div><div id="budget-details">${budgetDetailTable(rows,income)}</div>`,
-  masked?'':`<button data-action="copy" ${writable?'':'disabled'}>다른 월에서 복사</button>${button('budgets')}`,
+  masked?'':`<button data-action="copy" ${writable?'':'disabled'}>다른 월에서 복사</button><button data-action="load-template" ${writable && !rows.length?'':'disabled'}>반복 예산 불러오기</button>${button('budgets')}`,
   masked?'':'2차 금액은 직접 입력한 금액과 3차 항목의 합계입니다. 기존 금액을 나눌 때는 2차 금액도 함께 조정하세요.');
  const repeatRows=masked?recurring.map(row=>({...row,income_share:row.flow_type==='transfer'?null:incomeShare(row.amount,income)})):recurring;
- html+=panel('반복 예산 템플릿',table(repeatRows,['item','flow_type','day',masked?'income_share':'amount','start_month','end_month','active'],masked?null:'recurring-items'),
-  masked?'':button('recurring-items'),masked?'선택 월의 예산 수입을 기준으로 표시합니다. 월 예산에는 자동으로 더하지 않습니다.':'반복 항목은 템플릿으로 저장됩니다. 월 예산에는 자동으로 더하지 않습니다.');
+ html+=panel('반복 예산 템플릿',table(repeatRows,['category','category_2','category_3','item','flow_type','day',masked?'income_share':'amount','start_month','end_month','active'],masked?null:'recurring-items'),
+  masked?'':`<button data-action="save-template" ${writable && rows.length?'':'disabled'}>현재 월 예산 복사</button>`+button('recurring-items'),masked?'선택 월의 예산 수입을 기준으로 표시합니다. 월 예산에는 자동으로 더하지 않습니다.':'반복 항목은 템플릿으로 저장됩니다. 월 예산에는 자동으로 더하지 않습니다.');
  return html;
 }
 percentToggle?.addEventListener('change',()=>{
@@ -856,7 +856,7 @@ async function openEditor(resource, id, flowType, parent=null) {
   const optional=['note','institution','end_month'].includes(key) || (key==='category_3' && !parent) || (resource==='dividends' && key==='symbol');
   const required=optional?'':'required';
   let field;
-  const range=resource==='budgets' && key==='amount'?'min="-9000000000000" max="9000000000000"'
+  const range=['budgets','recurring-items'].includes(resource) && key==='amount'?'min="-9000000000000" max="9000000000000"'
    :key==='annual_rate'?'min="0" max="100"':key==='profit'?'':'min="0"';
   if(options)field=`<select name="${key}" ${required}>${fk?'<option value="">선택하세요</option>':''}${options.map(([v,label])=>`<option value="${esc(v)}" ${String(value)===String(v)?'selected':''}>${esc(label)}</option>`).join('')}</select>`;
   else {const type=numeric.has(key)?'number':key.includes('month')?'month':(key==='date'||key.endsWith('_date'))?'date':'text';field=`<input name="${key}" type="${type}" value="${esc(value)}" ${required} ${type==='number'?`step="${key==='annual_rate'?'any':'1'}" ${range}`:''} ${type==='text'?`maxlength="${key==='note'?1000:200}"`:''}>`;}
@@ -1021,6 +1021,16 @@ workspace.addEventListener('click',async e=>{
   }
   else if(el.dataset.edit) await openEditor(el.dataset.edit,el.dataset.id);
   else if(el.dataset.delete){const row=collections.budgets.find(r=>r.budget_id===el.dataset.delete);if(confirm(`“${row.item}” 예산을 삭제할까요?`)){await api('/budgets/'+row.budget_id,'DELETE',{expected_version:Number(row.version)});message('삭제했습니다.');await render();}}
+  else if(['save-template','load-template'].includes(el.dataset.action)){
+   const month=monthInput.value;
+   const saving=el.dataset.action==='save-template';
+   const question=saving?`${month} 예산을 반복 예산 템플릿에 복사할까요?`
+    :`${month}에 적용되는 반복 예산 템플릿으로 월별 예산을 만들까요?`;
+   if (!confirm(question)) return;
+   const {created}=await api('/budgets/'+month+'/'+el.dataset.action,'POST',{});
+   message(created?`${created}개 항목을 ${saving?'템플릿에 복사':'월별 예산에 추가'}했습니다.`:'이미 복사된 예산입니다.');
+   await render();
+  }
   else if(el.dataset.action==='copy'){const source=prompt('복사할 원본 월 (YYYY-MM)');if(source){await api('/budgets/'+monthInput.value+'/copy','POST',{source_month:source,expected_version:0});message('예산을 복사했습니다.');await render();}}
   else if(el.dataset.action==='import-backup'){
    if (!confirm('최신 ClevMoney 백업으로 실제 수입·지출을 갱신할까요?')) return;

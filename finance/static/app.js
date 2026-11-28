@@ -58,25 +58,37 @@ async function api(path, method='GET', data) {
  if (method !== 'GET') pendingRequests.set(signature,rid);
  let response;
  try { response = await fetch('/api/v1'+path,{method,headers:{'Content-Type':'application/json','X-CSRFToken':csrf,'X-Request-ID':rid},body:data === undefined ? undefined : JSON.stringify(data)}); }
- catch (_) { throw new Error('연결을 확인하고 같은 입력으로 다시 저장하세요. 요청 ID를 유지합니다.'); }
- const result = await response.json();
- if (response.status < 500) pendingRequests.delete(signature);
+ catch (_) {
+  throw Object.assign(new Error('연결을 확인하고 같은 입력으로 다시 저장하세요. 요청 ID를 유지합니다.'),{code:'network_error'});
+ }
  if (response.status === 401) { location.href='/login'; throw new Error('로그인이 필요합니다.'); }
+ let result;
+ try {
+  result=await response.json();
+ } catch (_) {
+  throw Object.assign(new Error(`서버 응답을 읽을 수 없습니다. (HTTP ${response.status}, 요청 ${rid})`),
+   {code:'unreadable_response'});
+ }
+ if (response.status < 500) pendingRequests.delete(signature);
  if (!response.ok) throw Object.assign(new Error(`${result.error?.message || '요청에 실패했습니다.'} (요청 ${result.request_id || rid})`),{code:result.error?.code});
  return result.data;
 }
 async function verifyReload(requestId) {
  for (let attempt=0;attempt<15;attempt++) {
   if (attempt) await new Promise(resolve=>setTimeout(resolve,2000));
+  const controller=new AbortController();
+  const timeout=setTimeout(()=>controller.abort(),3000);
   try {
    const query=new URLSearchParams({request_id:requestId});
-   const response=await fetch('/api/v1/deployment-status?'+query,{cache:'no-store',signal:AbortSignal.timeout(3000)});
+   const response=await fetch('/api/v1/deployment-status?'+query,{cache:'no-store',signal:controller.signal});
    if (response.status===401) return null;
    if (!response.ok) continue;
    const {data}=await response.json();
    if (data?.confirmed) return data.commit;
   } catch (_) {
    // The service can briefly be unavailable while PythonAnywhere reloads it.
+  } finally {
+   clearTimeout(timeout);
   }
  }
  return null;
@@ -1026,7 +1038,7 @@ workspace.addEventListener('click',async e=>{
     const result=await api(path,'POST',payload);
     requestId=result.request_id;
    } catch (err) {
-    if (!(err instanceof SyntaxError || err.message.startsWith('연결을 확인') || err.code==='deploy_reload_unknown')) throw err;
+    if (!['network_error','unreadable_response','deploy_reload_unknown'].includes(err.code)) throw err;
     requestId=pendingRequests.get(signature);
    } finally {
     pendingRequests.delete(signature);
@@ -1038,7 +1050,7 @@ workspace.addEventListener('click',async e=>{
     if ($('#running-commit')) $('#running-commit').textContent=short;
     message(`Reload 완료 · 실행 중인 커밋 ${short}. 새 화면은 브라우저를 새로고침하면 반영됩니다.`);
    } else {
-    message('Reload 완료를 확인하지 못했습니다. PythonAnywhere Web 탭과 실행 중인 커밋을 확인하세요.',true);
+    message(`Reload 완료를 확인하지 못했습니다. PythonAnywhere Web 탭과 실행 중인 커밋을 확인하세요.${requestId?' (요청 '+requestId+')':''}`,true);
    }
   }
   else if(el.dataset.action==='display-name'){const name=prompt('표시 이름',settings.items.find(r=>r.key==='display_name')?.value || '나의 재무');if(name){await api('/settings','PATCH',{display_name:name,expected_version:settings.version});message('표시 이름을 저장했습니다.');await render();}}

@@ -300,7 +300,7 @@ function dividendMonthRows(id, rows) {
 }
 function dividendAccountTable(id, rows) {
  const state=dividendAccountViews.get(id) || {month:'',page:1};
- const months=[...new Set(rows.map(row=>row.payment_date.slice(0,7)))].sort();
+ const months=[...new Set(rows.map(row=>row.payment_date.slice(0,7)))].sort().reverse();
  if (!months.includes(state.month)) state.month='';
  dividendAccountViews.set(id,state);
  const visible=dividendMonthRows(id,rows);
@@ -632,7 +632,8 @@ async function render(focusFilter=null) {
     ${filterSelect('dividendGroup','배당 구분',dividendGroups.map(value=>[value,value]),'전체 구분')}
     ${filterSelect('dividendSymbol','종목',symbols.map(value=>[value,value]),'전체 종목')}</div>`;
    dividendVisible=scoped.filter(row=>!filters.dividendSymbol || row.symbol===filters.dividendSymbol);
-   html=panel('월별 배당',table(summary,['month','currency','gross_amount','toss_gross_amount','isa_gross_amount','tax_amount','net_amount']),'',
+   const recentMonths=[...summary].sort((a,b)=>b.month.localeCompare(a.month));
+   html=panel('월별 배당',table(recentMonths,['month','currency','gross_amount','toss_gross_amount','isa_gross_amount','tax_amount','net_amount']),'',
     '토스증권·ISA 열은 실제 연결된 계좌 기준으로 집계합니다.');
    html+=panel('배당 내역',detailFilters+dividendAccountSections(dividendVisible),button('dividends'));
   } else if(page==='history') {

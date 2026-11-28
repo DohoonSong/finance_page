@@ -74,6 +74,7 @@ async function api(path, method='GET', data) {
  return result.data;
 }
 async function verifyReload(requestId) {
+ let status={};
  for (let attempt=0;attempt<15;attempt++) {
   if (attempt) await new Promise(resolve=>setTimeout(resolve,2000));
   const controller=new AbortController();
@@ -81,17 +82,21 @@ async function verifyReload(requestId) {
   try {
    const query=new URLSearchParams({request_id:requestId});
    const response=await fetch('/api/v1/deployment-status?'+query,{cache:'no-store',signal:controller.signal});
-   if (response.status===401) return null;
-   if (!response.ok) continue;
+   if (response.status===401) return {signedOut:true};
+   if (!response.ok) {
+    status.httpStatus=response.status;
+    continue;
+   }
    const {data}=await response.json();
-   if (data?.confirmed) return data.commit;
+   if (data && typeof data==='object') status=data;
+   if (status.confirmed && status.commit) return status;
   } catch (_) {
    // The service can briefly be unavailable while PythonAnywhere reloads it.
   } finally {
    clearTimeout(timeout);
   }
  }
- return null;
+ return status;
 }
 function message(text, error=false) { const el=$('#message'); el.textContent=text; el.className=error?'error':''; el.hidden=false; }
 const button = (resource, text) => `<button data-add="${resource}" ${writable?'':'disabled'}>${esc(text || '+ '+titles[resource])}</button>`;
@@ -1054,13 +1059,18 @@ workspace.addEventListener('click',async e=>{
     pendingRequests.delete(signature);
    }
    message('새 Flask 프로세스가 응답하는지 확인 중입니다…');
-   const commit=requestId?await verifyReload(requestId):null;
-   if (commit) {
-    const short=commit.slice(0,7);
+   const status=requestId?await verifyReload(requestId):{};
+   if (status.confirmed) {
+    const short=status.commit.slice(0,7);
     if ($('#running-commit')) $('#running-commit').textContent=short;
     message(`Reload 완료 · 실행 중인 커밋 ${short}. 새 화면은 브라우저를 새로고침하면 반영됩니다.`);
    } else {
-    message(`Reload 완료를 확인하지 못했습니다. PythonAnywhere Web 탭과 실행 중인 커밋을 확인하세요.${requestId?' (요청 '+requestId+')':''}`,true);
+    let reason='서버에서 업데이트 상태를 확인할 수 없습니다.';
+    if (status.signedOut) reason='로그인 세션이 끝났습니다. 다시 로그인해 실행 중인 커밋을 확인하세요.';
+    else if (status.target) reason=`목표 커밋 ${status.target.slice(0,7)}의 새 프로세스가 확인되지 않았습니다. 현재 ${status.commit?.slice(0,7) || '확인 불가'}.`;
+    else if ('target' in status) reason='서버에서 이 요청의 업데이트 기록을 찾지 못했습니다.';
+    if (status.httpStatus) reason+=` (상태 조회 HTTP ${status.httpStatus})`;
+    message(`${reason}${requestId?' (요청 '+requestId+')':''}`,true);
    }
   }
   else if(el.dataset.action==='display-name'){const name=prompt('표시 이름',settings.items.find(r=>r.key==='display_name')?.value || '나의 재무');if(name){await api('/settings','PATCH',{display_name:name,expected_version:settings.version});message('표시 이름을 저장했습니다.');await render();}}

@@ -287,8 +287,8 @@ function holdingTable(rows) {
  const pages=paginate?Math.max(1,Math.ceil(rows.length/recordsPerPage)):1;
  holdingPage=Math.min(holdingPage,pages);
  const offset=(holdingPage-1)*recordsPerPage;
- const visible=(paginate?rows.slice(offset,offset+recordsPerPage):rows).map(row=>({...row,holding_name:row.name}));
- return table(visible,['date','account_id','portfolio_group','holding_name','symbol','cost_basis','market_value','currency'],'holdings')
+ const visible=(paginate?rows.slice(offset,offset+recordsPerPage):rows).map(row=>({...row,holding_name:row.name,unrealized_profit:holdingProfit(row)}));
+ return table(visible,['date','account_id','portfolio_group','holding_name','symbol','cost_basis','unrealized_profit','market_value','currency'],'holdings')
   +paginationControls(holdingPage,pages,'holding-page','보유종목 페이지');
 }
 const hiddenDividendAccount = account => account?.name?.replace(/\s+/g,'').includes('신투연금저축');
@@ -667,10 +667,17 @@ async function render(focusFilter=null) {
   }$('.brand > span:last-child').firstChild.nodeValue=displayName;}
  } catch(e) {if(sequence===loadSequence)message(e.message,true);} finally {if(sequence===loadSequence){$('#loading').hidden=true;workspace.removeAttribute('aria-busy');}}
 }
+const holdingProfit = row => Number(row.market_value)-Number(row.cost_basis);
+function holdingAmountFields(row) {
+ return `<label>취득 원가<input name="cost_basis" type="number" min="0" max="9000000000000"
+  step="1" placeholder="${esc(row.cost_basis)}"></label>
+ <label>손익<input name="unrealized_profit" type="number" min="-9000000000000" max="9000000000000"
+  step="1" placeholder="${holdingProfit(row)}"></label>
+ <p class="holding-batch-value">평가액 <output>${esc(money(row.market_value,row.currency))}</output></p>`;
+}
 function openAmountBatch(resource,rows,title) {
  const dividends=resource==='dividends';
  const amounts=dividends?['gross_amount','tax_amount']:['cost_basis','market_value'];
- const inputs=dividends?amounts:['cost_basis','unrealized_profit'];
  editor={batch:'amounts',resource,rows,amounts};
  $('#editor').classList.remove('dividend-batch-dialog');
  $('#editor').classList.add('amount-batch-dialog');
@@ -682,16 +689,14 @@ function openAmountBatch(resource,rows,title) {
    <legend>${esc(dividends?(row.symbol || row.dividend_group || '배당'):`${row.name} (${row.symbol})`)}</legend>
    <p class="caption">${dividends?'':esc(row.date)+' · '}${esc(accountById(row.account_id)?.name || row.account_id)} · ${esc(row.currency)}</p>
    ${dividends?`<label class="amount-batch-date">지급일<input name="payment_date" type="date"
-    value="${esc(row.payment_date)}" required></label>`:''}
-   ${inputs.map(key=>`<label>${key==='unrealized_profit'?'손익':labels[key]}<input name="${key}" type="number"
-    min="${key==='unrealized_profit'?-9000000000000:0}" max="9000000000000" step="1"
-    ${dividends?`value="${esc(row[key])}" required`:`placeholder="${esc(key==='unrealized_profit'?Number(row.market_value)-Number(row.cost_basis):row[key])}"`}></label>`).join('')}
-   ${dividends?'':`<p class="holding-batch-value">평가액 <output>${esc(money(row.market_value,row.currency))}</output></p>`}
+    value="${esc(row.payment_date)}" required></label>
+   ${amounts.map(key=>`<label>${labels[key]}<input name="${key}" type="number" min="0" max="9000000000000"
+    step="1" value="${esc(row[key])}" required></label>`).join('')}`:holdingAmountFields(row)}
   </fieldset>`).join('')}
  </div>`;
  $('#editor').showModal();
 }
-function holdingBatchValues(fields) {
+function holdingAmountValues(fields) {
  const valueFor=key=>{
   const input=$(`[name="${key}"]`,fields);
   return input.value==='' && !input.validity.badInput?Number(input.placeholder):input.valueAsNumber;
@@ -700,15 +705,17 @@ function holdingBatchValues(fields) {
  return {cost_basis,market_value:cost_basis+valueFor('unrealized_profit')};
 }
 $('#editor-fields').addEventListener('input',e=>{
- if (editor?.resource!=='holdings' || editor.batch!=='amounts') return;
- const fields=e.target.closest('[data-amount-index]');
+ if (editor?.resource!=='holdings') return;
+ const fields=e.target.closest('[data-amount-index], [data-holding-amounts]')
+  || (e.target.name==='currency' && $('[data-holding-amounts]',e.currentTarget));
  if (!fields) return;
- const {market_value:value}=holdingBatchValues(fields);
+ const {market_value:value}=holdingAmountValues(fields);
  const profit=$('[name="unrealized_profit"]',fields);
  profit.setCustomValidity(Number.isFinite(value) && (value<0 || value>9_000_000_000_000)
   ?'계산된 평가액은 0 이상 9조 이하여야 합니다.':'');
- const row=editor.rows[Number(fields.dataset.amountIndex)];
- $('output',fields).value=Number.isFinite(value)?money(value,row.currency):'—';
+ const currency=editor.batch==='amounts'?editor.rows[Number(fields.dataset.amountIndex)].currency
+  :$('[name="currency"]',e.currentTarget).value;
+ $('output',fields).value=Number.isFinite(value)?money(value,currency):'—';
 });
 $('#editor-fields').addEventListener('keydown',e=>{
  if (e.key!=='Tab' || editor?.resource!=='holdings' || editor.batch!=='amounts') return;
@@ -726,7 +733,7 @@ async function saveAmountBatch(form) {
  for (const fields of form.querySelectorAll('[data-amount-index]')) {
   const row=rows[Number(fields.dataset.amountIndex)];
   const values=resource==='holdings'
-   ?holdingBatchValues(fields)
+   ?holdingAmountValues(fields)
    :Object.fromEntries(amounts.map(key=>[key,$(`[name="${key}"]`,fields).valueAsNumber]));
   const date=$('[name="payment_date"]',fields);
   if (date && date.value!==row.payment_date) values.payment_date=date.value;
@@ -800,10 +807,15 @@ async function openEditor(resource, id, flowType, parent=null) {
  $('#editor').classList.remove('dividend-batch-dialog');
  $('#editor-title').textContent=titles[resource]+(record?' 수정':' 추가');
  $('#editor-error').textContent='';
+ const holdingEdit=resource==='holdings' && record;
  const detailBudget=resource==='budgets' && (record?.flow_type ?? flowType)!=='income';
  const hasInvestmentCategory=schemas[resource].includes('investment_category');
  const investment=hasInvestmentCategory || resource==='dividends';
  $('#editor-fields').innerHTML=schemas[resource].map(key=>{
+  if (holdingEdit && key==='cost_basis') return `<fieldset class="amount-batch-row holding-editor-amounts" data-holding-amounts>
+   <legend>보유 금액</legend><p class="caption">파란색 숫자는 기존값입니다. 빈칸으로 두면 이 값을 사용합니다.</p>
+   ${holdingAmountFields(record)}</fieldset>`;
+  if (holdingEdit && key==='market_value') return '';
   if(key==='dividend_group') return `<label>배당 구분<select name="dividend_group">
    ${selectOptions(dividendGroups.map(group=>[group,group]),record?.dividend_group ?? '','미지정')}
    </select></label>`;
@@ -884,6 +896,11 @@ $('#editor-form').addEventListener('submit',async e=>{
    return;
   }
   const data=Object.fromEntries(new FormData(e.target));for(const k in data){if(numeric.has(k))data[k]=Number(data[k]);if(k==='active')data[k]=data[k]==='true';}data.expected_version=editor.record?Number(editor.record.version):0;
+  const holdingAmounts=$('[data-holding-amounts]',e.target);
+  if (holdingAmounts) {
+   Object.assign(data,holdingAmountValues(holdingAmounts));
+   delete data.unrealized_profit;
+  }
   if (editor.resource==='budgets' && 'category_2' in data) {
    data.item=editor.record?.item || data.category_2;
   }

@@ -231,3 +231,5 @@
 
 .holding-batch-value { display: flex; justify-content: space-between; gap: .5rem; }
 .holding-batch-value output { font-weight: 700; }
+
+.holding-editor-amounts { grid-column: 1 / -1; }

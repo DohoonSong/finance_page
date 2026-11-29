@@ -512,13 +512,15 @@ def create_dividend_batch(repo, rid, payment_date, rows):
     def plan(raw, data):
         assert_open(data, 'dividends', {'payment_date': payment_date})
         accounts = {account['account_id']: account for account in data['accounts']}
+        symbols = {(row['account_id'], row['symbol']) for row in data['holdings']
+                   if row['symbol'].upper() != 'CASH'}
         dividends_row = len(raw['dividends']) + 1
         settings_row = len(raw['settings']) + 1
         stamp = now()
         operations, items = [], []
         for index, row in enumerate(rows, 1):
             try:
-                if not isinstance(row, dict) or set(row) - {'account_id', 'gross_amount', 'dividend_group'}:
+                if not isinstance(row, dict) or set(row) - {'account_id', 'gross_amount', 'dividend_group', 'symbol'}:
                     raise AppError('지원하지 않는 입력입니다.')
                 account_id = row.get('account_id')
                 account = accounts.get(account_id) if isinstance(account_id, str) else None
@@ -526,10 +528,13 @@ def create_dividend_batch(repo, rid, payment_date, rows):
                     raise AppError('계좌를 선택하세요.')
                 group = row.get('dividend_group', '')
                 validate_dividend_group(group)
+                symbol = row.get('symbol', '')
+                if not isinstance(symbol, str) or (symbol and (account_id, symbol) not in symbols):
+                    raise AppError('선택한 계좌의 보유종목을 선택하세요.')
                 amount = row.get('gross_amount')
                 dividend = validate_record('dividends', {
                     'payment_date': payment_date, 'account_id': account_id, 'gross_amount': amount,
-                    'tax_amount': 0, 'net_amount': amount, 'currency': account['currency'],
+                    'tax_amount': 0, 'net_amount': amount, 'currency': account['currency'], 'symbol': symbol,
                 }, data)
             except AppError as exc:
                 raise AppError(f'{index}번째 배당 항목: {exc}', exc.status, exc.code) from exc

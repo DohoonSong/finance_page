@@ -193,7 +193,7 @@
 .dividend-batch-fields > label { max-width: 13rem; margin-bottom: .85rem; }
 .dividend-batch-row {
  display: grid;
- grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+ grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) minmax(0, .85fr) minmax(0, .8fr) auto;
  gap: .55rem;
  align-items: end;
  border: 1px solid var(--line);

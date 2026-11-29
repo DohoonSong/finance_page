@@ -538,3 +538,17 @@ def test_month_budget_template_round_trip(send, client):
         source[k] for k in ('category', 'category_2', 'category_3', 'item', 'note', 'flow_type')]
     original, = client.get('/api/v1/budgets?month=2026-11').json['data']
     assert original['amount'] == -300
+
+
+def test_dividend_batch_accepts_selected_account_symbol(send, client):
+    first, second = (account(send, kind='brokerage') for _ in range(2))
+    add(send, 'holdings', date='2026-11-01', account_id=first['account_id'], symbol='AAA',
+        name='테스트 종목', cost_basis=100, market_value=100, currency='KRW')
+    item = {'account_id': first['account_id'], 'gross_amount': 20, 'symbol': 'AAA'}
+    payload = {'payment_date': '2026-11-02', 'items': [item]}
+    wrong_account = {**item, 'account_id': second['account_id']}
+    assert send('/dividends/batch', {**payload, 'items': [item, wrong_account]}).status_code == 422
+    assert client.get('/api/v1/dividends?year=2026').json['data'] == []
+    assert send('/dividends/batch', payload).status_code == 201
+    row, = client.get('/api/v1/dividends?year=2026').json['data']
+    assert (row['symbol'], row['account_id']) == ('AAA', first['account_id'])

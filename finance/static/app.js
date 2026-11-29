@@ -131,7 +131,7 @@ function dividendSymbolCell(symbol) {
 }
 function table(rows, fields, resource) {
  if (!rows.length) return empty();
- return `<div class="table-wrap"><table><thead><tr>${fields.map(f=>`<th scope="col">${esc(labels[f] || f)}</th>`).join('')}${resource?'<th scope="col">관리</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr>${fields.map(f=>resource==='dividends' && f==='symbol'?dividendSymbolCell(display(r,f)):`<td>${esc(display(r,f))}</td>`).join('')}${resource?`<td><button data-edit="${resource}" data-id="${esc(r[idKeys[resource]])}" ${writable?'':'disabled'}>수정</button>${resource==='budgets'?`<button data-delete="${esc(r.budget_id)}" ${writable?'':'disabled'}>삭제</button>`:''}</td>`:''}</tr>`).join('')}</tbody></table></div>`;
+ return `<div class="table-wrap"><table><thead><tr>${fields.map(f=>`<th scope="col">${esc(resource==='dividends' && f==='symbol'?'종목명':labels[f] || f)}</th>`).join('')}${resource?'<th scope="col">관리</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr>${fields.map(f=>resource==='dividends' && f==='symbol'?dividendSymbolCell(r.dividend_name || display(r,f)):`<td>${esc(display(r,f))}</td>`).join('')}${resource?`<td><button data-edit="${resource}" data-id="${esc(r[idKeys[resource]])}" ${writable?'':'disabled'}>수정</button>${resource==='budgets'?`<button data-delete="${esc(r.budget_id)}" ${writable?'':'disabled'}>삭제</button>`:''}</td>`:''}</tr>`).join('')}</tbody></table></div>`;
 }
 function chart(rows) {
  if (!rows.length) return empty('월마감을 완료하면 순자산 추이가 여기에 표시됩니다.');
@@ -323,8 +323,9 @@ function holdingTable(rows) {
   +paginationControls(holdingPage,pages,'holding-page','보유종목 페이지');
 }
 const hiddenDividendAccount = account => account?.name?.replace(/\s+/g,'').includes('신투연금저축');
+const isaAccount = account => /(^|[^A-Z])ISA($|[^A-Z])/i.test(account?.name || '');
 const editableDividendAccount = account => account && !hiddenDividendAccount(account)
- && (tossAccount(account) || /(^|[^A-Z])ISA($|[^A-Z])/i.test(account.name));
+ && (tossAccount(account) || isaAccount(account));
 function dividendMonthRows(id, rows) {
  const month=dividendAccountViews.get(id)?.month;
  return month?rows.filter(row=>row.payment_date.startsWith(month)):rows;
@@ -649,20 +650,22 @@ async function render(focusFilter=null) {
     `<button type="button" data-action="edit-holdings" ${writable && visible.length?'':'disabled'}>수정</button>`,'청산 시 보유 원가와 평가액을 0으로 기록하세요. 계좌 현금은 CASH 종목으로 관리합니다.');
    html+=panel('실현 손익',table(filteredInvestments(gains),['trade_date','account_id','symbol','investment_category','profit','currency'],'realized-gains'),button('realized-gains'));
   } else if(page==='dividends') {
-   const [,rows,years,summary]=await Promise.all([
-    getCollection('accounts'),getCollection('dividends','?year='+year),api('/dividend-years'),api('/dividend-summary?year='+year),
+   const [,rows,years,summary,holdings]=await Promise.all([
+    getCollection('accounts'),getCollection('dividends','?year='+year),api('/dividend-years'),api('/dividend-summary?year='+year),getCollection('holdings'),
    ]);
    if (sequence!==loadSequence) return;
    const availableYears=[...new Set([currentYear,year,...years])].sort().reverse();
    dividendYear.replaceChildren(...availableYears.map(value=>new Option(value+'년',value,false,value===year)));
    const scoped=rows.filter(row=>!hiddenDividendAccount(accountById(row.account_id))
-    && (!filters.dividendGroup || row.dividend_group===filters.dividendGroup));
-   const symbols=uniqueOptions(scoped,'symbol');
+    && (!filters.dividendGroup || row.dividend_group===filters.dividendGroup))
+    .map(row=>linkDividendHolding(row,holdings));
+   const names=new Map(scoped.filter(row=>row.dividend_symbol).map(row=>[row.dividend_symbol,row.dividend_name]));
+   const symbols=[...names.keys()].sort((a,b)=>names.get(a).localeCompare(names.get(b),'ko'));
    if (!symbols.includes(filters.dividendSymbol)) filters.dividendSymbol='';
    const detailFilters=`<div class="record-filters">
     ${filterSelect('dividendGroup','배당 구분',dividendGroups.map(value=>[value,value]),'전체 구분')}
-    ${filterSelect('dividendSymbol','종목',symbols.map(value=>[value,value]),'전체 종목')}</div>`;
-   dividendVisible=scoped.filter(row=>!filters.dividendSymbol || row.symbol===filters.dividendSymbol);
+    ${filterSelect('dividendSymbol','종목',symbols.map(value=>[value,names.get(value)]),'전체 종목')}</div>`;
+   dividendVisible=scoped.filter(row=>!filters.dividendSymbol || row.dividend_symbol===filters.dividendSymbol);
    const recentMonths=[...summary].sort((a,b)=>b.month.localeCompare(a.month));
    html=panel('월별 배당',table(recentMonths,['month','currency','gross_amount','toss_gross_amount','isa_gross_amount','tax_amount','net_amount']),'',
     '토스증권·ISA 열은 실제 연결된 계좌 기준으로 집계합니다.');
@@ -718,7 +721,7 @@ function openAmountBatch(resource,rows,title) {
  $('#editor-fields').innerHTML=`<div class="amount-batch-fields">
   <p class="caption">현재 필터에 해당하는 ${rows.length}건입니다. ${dividends?'순배당은 총배당에서 세금을 빼서 계산합니다.':'파란색 숫자는 기존값입니다. 빈칸으로 두면 이 값을 사용합니다. 평가액은 취득 원가와 손익의 합계입니다. Tab은 취득 원가를 모두 지난 뒤 손익으로 이동합니다.'}</p>
   ${rows.map((row,index)=>`<fieldset class="amount-batch-row" data-amount-index="${index}">
-   <legend>${esc(dividends?(row.symbol || row.dividend_group || '배당'):`${row.name} (${row.symbol})`)}</legend>
+   <legend>${esc(dividends?(row.dividend_name || row.symbol || row.dividend_group || '배당'):`${row.name} (${row.symbol})`)}</legend>
    <p class="caption">${dividends?'':esc(row.date)+' · '}${esc(accountById(row.account_id)?.name || row.account_id)} · ${esc(row.currency)}</p>
    ${dividends?`<label class="amount-batch-date">지급일<input name="payment_date" type="date"
     value="${esc(row.payment_date)}" required></label>
@@ -783,27 +786,38 @@ async function saveAmountBatch(form) {
  await render();
 }
 $('#editor').addEventListener('close',()=>$('#editor').classList.remove('amount-batch-dialog'));
-function syncDividendBatchSymbols(row) {
- const accountId=$('[name="account_id"]',row).value;
- const symbol=$('[name="symbol"]',row);
- const matching=editor.holdings.filter(holding=>holding.account_id===accountId && holding.symbol.toUpperCase()!=='CASH');
- const options=new Map();
- for (const holding of matching) {
-  const previous=options.get(holding.symbol);
-  if (!previous || holding.date>previous.date) options.set(holding.symbol,holding);
- }
- const choices=[...options.values()].sort((a,b)=>a.name.localeCompare(b.name,'ko') || a.symbol.localeCompare(b.symbol))
-  .map(holding=>[holding.symbol,`${holding.name} (${holding.symbol})`]);
- symbol.innerHTML=selectOptions(choices,'',choices.length?'미지정':accountId?'등록된 종목 없음':'계좌 먼저 선택');
- symbol.disabled=!choices.length;
+const dividendHoldingKey = value => String(value || '').replace(/\s+/g,'').toUpperCase();
+function linkDividendHolding(row,holdings) {
+ const key=dividendHoldingKey(row.symbol);
+ const candidates=key?holdings.filter(holding=>dividendHoldingKey(holding.symbol)===key
+  || dividendHoldingKey(holding.name)===key):[];
+ const local=candidates.filter(holding=>holding.account_id===row.account_id);
+ const matching=local.length?local:candidates;
+ const holding=matching.sort((a,b)=>Number(dividendHoldingKey(b.symbol)===key)-Number(dividendHoldingKey(a.symbol)===key)
+  || Number(isaAccount(accountById(b.account_id)))-Number(isaAccount(accountById(a.account_id)))
+  || b.date.localeCompare(a.date))[0];
+ return {...row,dividend_name:holding?.name || row.symbol,dividend_symbol:holding?.symbol || row.symbol};
+}
+function dividendBatchAccounts(symbol) {
+ return editor.accounts.filter(account=>!symbol || editor.holdings.some(
+  holding=>holding.symbol===symbol && holding.account_id===account.account_id));
+}
+function syncDividendBatchAccount(row) {
+ const symbol=$('[name="symbol"]',row).value;
+ const account=$('[name="account_id"]',row);
+ const choices=dividendBatchAccounts(symbol);
+ const isa=choices.find(isaAccount);
+ const preferred=symbol && isa && choices.some(candidate=>!isaAccount(candidate) && tossAccount(candidate))?isa
+  :choices.find(candidate=>candidate.account_id===account.value) || (symbol && choices.length===1?choices[0]:null);
+ account.innerHTML=selectOptions(choices.map(candidate=>[candidate.account_id,candidate.name]),
+  preferred?.account_id || '','선택하세요');
 }
 function addDividendBatchRow() {
  const container=$('#dividend-batch-rows');
- const choices=collections.accounts.filter(account=>investmentAccount(account)
-  && [true,'TRUE','true',1].includes(account.active)).map(account=>[account.account_id,account.name]);
+ const accounts=editor.accounts.map(account=>[account.account_id,account.name]);
  container.insertAdjacentHTML('beforeend',`<fieldset class="dividend-batch-row" data-dividend-batch-row>
-  <label>계좌<select name="account_id" required>${selectOptions(choices,'','선택하세요')}</select></label>
-  <label>종목명<select name="symbol" disabled><option value="">계좌 먼저 선택</option></select></label>
+  <label>종목명<select name="symbol">${selectOptions(editor.symbols,'','미지정')}</select></label>
+  <label>계좌<select name="account_id" required>${selectOptions(accounts,'','선택하세요')}</select></label>
   <label>배당 구분<select name="dividend_group">${selectOptions(dividendGroups.map(group=>[group,group]),'','미지정')}</select></label>
   <label>총배당<input name="gross_amount" type="number" min="0" max="9000000000000" step="1" required></label>
   <button type="button" data-dividend-batch-remove aria-label="입력 줄 삭제">삭제</button>
@@ -816,9 +830,18 @@ function syncDividendBatchControls() {
  $('#dividend-batch-add').disabled=rows.length>=50;
  for (const row of rows) $('[data-dividend-batch-remove]',row).disabled=rows.length===1;
 }
-async function openDividendBatch() {
- const holdings=await api('/holdings');
- editor={batch:'dividends',holdings};
+function openDividendBatch() {
+ const accounts=collections.accounts.filter(account=>investmentAccount(account)
+  && [true,'TRUE','true',1].includes(account.active));
+ const accountIds=new Set(accounts.map(account=>account.account_id));
+ const holdings=collections.holdings.filter(row=>accountIds.has(row.account_id) && row.symbol.toUpperCase()!=='CASH');
+ const bySymbol=new Map();
+ for (const row of [...holdings].sort((a,b)=>b.date.localeCompare(a.date))) {
+  if (!bySymbol.has(row.symbol)) bySymbol.set(row.symbol,row.name);
+ }
+ const symbols=[...bySymbol].sort((a,b)=>a[1].localeCompare(b[1],'ko'))
+  .map(([symbol,name])=>[symbol,`${name} (${symbol})`]);
+ editor={batch:'dividends',holdings,accounts,symbols};
  $('#editor').classList.add('dividend-batch-dialog');
  $('#editor-title').textContent='배당 추가';
  $('#editor-error').textContent='';
@@ -924,13 +947,13 @@ async function openEditor(resource, id, flowType, parent=null) {
 $('#editor-close').onclick=$('#editor-cancel').onclick=()=>$('#editor').close();
 $('#editor-fields').addEventListener('change',e=>{
  const row=e.target.closest('[data-dividend-batch-row]');
- if (row && e.target.name==='account_id') syncDividendBatchSymbols(row);
+ if (row && e.target.name==='symbol') syncDividendBatchAccount(row);
 });
 $('#editor-fields').addEventListener('click',e=>{
  const button=e.target.closest('button');
  if (!button || button.disabled || $('#editor-save').disabled) return;
  if (button.id==='dividend-batch-add') {
-  $('[name="account_id"]',addDividendBatchRow()).focus();
+  $('[name="symbol"]',addDividendBatchRow()).focus();
  } else if ('dividendBatchRemove' in button.dataset) {
   button.closest('[data-dividend-batch-row]').remove();
   syncDividendBatchControls();
@@ -1040,7 +1063,7 @@ workspace.addEventListener('click',async e=>{
  }
  el.disabled=true;
  try {
-  if(el.dataset.add==='dividends') await openDividendBatch();
+  if(el.dataset.add==='dividends') openDividendBatch();
   else if(el.dataset.add) await openEditor(el.dataset.add,null,el.dataset.flowType);
   else if(el.dataset.addBudgetChild){
    const parent=collections.budgets.find(row=>row.budget_id===el.dataset.addBudgetChild);

@@ -115,9 +115,23 @@ function display(row,key) {
  if (key==='loan_id') return collections.liabilities?.find(a=>a.loan_id===row[key])?.name || row[key];
  return words[String(row[key])] || row[key] || (row[key]===0?'0':'—');
 }
+function dividendSymbolCell(symbol) {
+ const encoder=new TextEncoder();
+ const limit=25;
+ if (encoder.encode(symbol).length<=limit) return `<td>${esc(symbol)}</td>`;
+ const suffix='…';
+ let remaining=limit-encoder.encode(suffix).length;
+ let prefix='';
+ for (const character of symbol) {
+  remaining-=encoder.encode(character).length;
+  if (remaining<0) break;
+  prefix+=character;
+ }
+ return `<td title="${esc(symbol)}">${esc(prefix+suffix)}</td>`;
+}
 function table(rows, fields, resource) {
  if (!rows.length) return empty();
- return `<div class="table-wrap"><table><thead><tr>${fields.map(f=>`<th scope="col">${esc(labels[f] || f)}</th>`).join('')}${resource?'<th scope="col">관리</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr>${fields.map(f=>`<td>${esc(display(r,f))}</td>`).join('')}${resource?`<td><button data-edit="${resource}" data-id="${esc(r[idKeys[resource]])}" ${writable?'':'disabled'}>수정</button>${resource==='budgets'?`<button data-delete="${esc(r.budget_id)}" ${writable?'':'disabled'}>삭제</button>`:''}</td>`:''}</tr>`).join('')}</tbody></table></div>`;
+ return `<div class="table-wrap"><table><thead><tr>${fields.map(f=>`<th scope="col">${esc(labels[f] || f)}</th>`).join('')}${resource?'<th scope="col">관리</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr>${fields.map(f=>resource==='dividends' && f==='symbol'?dividendSymbolCell(display(r,f)):`<td>${esc(display(r,f))}</td>`).join('')}${resource?`<td><button data-edit="${resource}" data-id="${esc(r[idKeys[resource]])}" ${writable?'':'disabled'}>수정</button>${resource==='budgets'?`<button data-delete="${esc(r.budget_id)}" ${writable?'':'disabled'}>삭제</button>`:''}</td>`:''}</tr>`).join('')}</tbody></table></div>`;
 }
 function chart(rows) {
  if (!rows.length) return empty('월마감을 완료하면 순자산 추이가 여기에 표시됩니다.');

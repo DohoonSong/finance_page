@@ -7,6 +7,7 @@ from google.auth.exceptions import GoogleAuthError
 from gspread.exceptions import APIError, SpreadsheetNotFound
 from requests import RequestException
 from flask import Blueprint, current_app, g, jsonify, request
+from .actual_closing import SNAPSHOT_TYPE, actual_preview, save_actual_closing, saved_comparison
 from .actuals import download_latest, monthly_actuals, publish
 from .auth import login_required
 from .deployment import deployment_config
@@ -183,7 +184,14 @@ def closings(month=None):
         month_value(month)
         rows = [r for r in data['monthly_closings'] if r['month'] == month]
         ids = {r['closing_id'] for r in rows}
-        return ok({'items': rows, 'details': [r for r in data['closing_details'] if r['closing_id'] in ids]})
+        details = [r for r in data['closing_details'] if r['closing_id'] in ids]
+        snapshots = {}
+        for row in rows:
+            snapshot = saved_comparison(details, row['closing_id'])
+            if snapshot is not None:
+                snapshots[row['closing_id']] = snapshot
+        return ok({'items': rows, 'details': [r for r in details if r['item_type'] != SNAPSHOT_TYPE],
+                   'snapshots': snapshots})
     return ok(data['monthly_closings'])
 
 
@@ -196,6 +204,31 @@ def preview(month):
 @bp.post('/closings/<month>/finalize')
 def close(month):
     return ok(finalize(repository(), g.request_id, month_value(month), body(('expected_version', 'data_hash'))))
+
+
+@bp.post('/closings/<month>/actual-preview')
+def preview_actual_closing(month):
+    body(())
+    repo = repository()
+    if not isinstance(repo.backend, GoogleSheets):
+        raise AppError('실제 거래 백업 연동이 필요합니다.', 403, 'actuals_disabled')
+    with repo.locked():
+        return ok(actual_preview(repo.read(fresh=True), repo.backend.book, month_value(month)))
+
+
+@bp.post('/closings/<month>/actual-finalize')
+def finalize_actual_closing(month):
+    repo = repository()
+    if not isinstance(repo.backend, GoogleSheets):
+        raise AppError('실제 거래 백업 연동이 필요합니다.', 403, 'actuals_disabled')
+    return ok(save_actual_closing(repo, g.request_id, month_value(month),
+                                  body(('expected_version', 'data_hash', 'memo'))))
+
+
+@bp.patch('/closings/<month>/memo')
+def revise_closing_memo(month):
+    return ok(save_actual_closing(repository(), g.request_id, month_value(month),
+                                  body(('expected_version', 'memo')), memo_only=True))
 
 
 @bp.post('/closings/<month>/reopen')

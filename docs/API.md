@@ -71,3 +71,5 @@
 `POST /budgets/<month>/save-template`은 선택 월의 항목을 반복 템플릿으로 복사합니다. `POST /budgets/<month>/load-template`은 해당 월에 활성화된 템플릿으로 비어 있는 월의 예산을 생성합니다. 두 경로의 본문은 `{}`입니다.
 
 `PATCH /actual-transactions?month=YYYY-MM`의 본문은 `source_id`와 불리언 `selected`입니다. 선택한 달의 소비 거래에만 적용되며, 선택 상태는 기존 Google Sheets의 `settings` 탭에 저장합니다. 가져온 거래에는 체크를 기록하지 않습니다. 월별 조회 결과에는 거래별 `event_expense`가 포함됩니다.
+
+`POST /closings/<month>/actual-preview`는 선택 월의 예산과 실제 수입·지출 집계를 미리 보여줍니다. `POST /closings/<month>/actual-finalize`에 미리보기의 `expected_version`, `data_hash`, 선택 `memo`를 전달하면 해당 시점의 비교 입력과 이벤트 지출 표시를 새 리비전으로 확정합니다. `PATCH /closings/<month>/memo`는 `expected_version`과 `memo`로 메모만 새 리비전에 저장합니다. `GET /closings/<month>`의 `snapshots`에서 리비전별 저장 내역을 조회합니다.

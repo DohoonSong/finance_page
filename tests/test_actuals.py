@@ -135,3 +135,54 @@ def test_expense_events_persist_separately_from_import(app, client, send, monkey
     assert sheets.cells['settings'][2][:2] == ['expense_event/spendinglist:2', 'selected']
     assert not any(row['key'].startswith('expense_event/')
                    for row in client.get('/api/v1/settings').json['data']['items'])
+
+
+def test_actual_month_closing_versions_snapshot_and_memo(app, client, send, monkeypatch):
+    from finance.store import GoogleSheets, MemorySheets
+
+    repo = app.extensions['repository']
+    repo.backend = GoogleSheets('test-book', 'not-used')
+    repo.backend._book = Mock()
+    sheets = MemorySheets()
+    monkeypatch.setattr(repo.backend, 'read', sheets.read)
+    monkeypatch.setattr(repo.backend, 'apply', sheets.apply)
+    assert send('/budgets', {'expected_version': 0, 'month': '2026-11', 'category': '생활/소비',
+                             'category_2': '식비', 'item': '식비', 'amount': 1000,
+                             'flow_type': 'expense'}).status_code == 201
+    lines = [
+        {'source_id': f'spendinglist:{index}', 'flow_type': 'expense', 'category': '식비',
+         'subcategory': '외식', 'amount': 100}
+        for index in range(2)
+    ]
+    monkeypatch.setattr('finance.actual_closing.monthly_actuals', lambda book, month: {
+        'items': lines, 'filename': 'backup.db',
+    })
+    path = '/closings/2026-11'
+    preview = send(path + '/actual-preview', {}).json['data']
+    assert preview['snapshot']['actual_rows'][0]['transaction_count'] == 2
+    assert preview['snapshot']['budget_rows'][0]['category_2'] == '식비'
+    payload = {'expected_version': 0, 'data_hash': preview['data_hash'], 'memo': '첫 메모'}
+    lines[0]['amount'] = 200
+    assert send(path + '/actual-finalize', payload).status_code == 409
+    preview = send(path + '/actual-preview', {}).json['data']
+    result = send(path + '/actual-finalize', {**payload, 'data_hash': preview['data_hash']}).json['data']
+    assert result['revision'] == 1
+    assert result['status'] == 'closed'
+
+    lines[0]['amount'] = 400
+    memo = send(path + '/memo', {'expected_version': 1, 'memo': '메모 수정'}, 'PATCH').json['data']
+    assert memo['revision'] == 2
+    assert send(path + '/memo', {'expected_version': 1, 'memo': '오래된 화면'}, 'PATCH').status_code == 409
+    snapshots = client.get('/api/v1' + path).json['data']['snapshots']
+    assert snapshots[result['closing_id']]['memo'] == '첫 메모'
+    assert snapshots[memo['closing_id']]['memo'] == '메모 수정'
+    assert snapshots[memo['closing_id']]['actual_rows'][0]['amount'] == 300
+
+    preview = send(path + '/actual-preview', {}).json['data']
+    updated = send(path + '/actual-finalize', {
+        'expected_version': 2, 'data_hash': preview['data_hash'], 'memo': '새 비교',
+    }).json['data']
+    assert updated['revision'] == 3
+    snapshots = client.get('/api/v1' + path).json['data']['snapshots']
+    assert snapshots[updated['closing_id']]['actual_rows'][0]['amount'] == 500
+    assert len(snapshots) == 3

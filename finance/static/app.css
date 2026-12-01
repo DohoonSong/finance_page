@@ -244,3 +244,14 @@ input.expense-event-checkbox, .expense-event-toggle input {
  height: 1.1rem;
  accent-color: var(--accent);
 }
+
+#closing-memo {
+ width: 100%;
+ min-height: 5rem;
+ padding: .65rem;
+ border: 1px solid var(--line);
+ border-radius: 8px;
+ font: inherit;
+ resize: vertical;
+}
+.closing-memo { white-space: pre-wrap; overflow-wrap: anywhere; }

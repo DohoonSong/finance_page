@@ -480,7 +480,7 @@ function compareSpending(budgetRows,actualRows,excludeEvents=false) {
   if (target) target.actual_amount+=Number(row.amount);
   else {
    if (!pending.has(key)) pending.set(key,{category:row.category || '미분류',subcategory:row.subcategory || '미분류',transaction_count:0});
-   pending.get(key).transaction_count++;
+   pending.get(key).transaction_count+=row.transaction_count ?? 1;
   }
  }
  const comparisons=[...budgets.values()].map(row=>({...row,
@@ -512,7 +512,7 @@ function nonSalaryIncomeSection(rows) {
   :'<p class="caption">급여 외 수입이 없습니다.</p>';
  return `<div class="actual-table"><h3>급여 외 수입</h3>${content}</div>`;
 }
-function spendingComparison(budgetRows,actualRows,notice='') {
+function spendingComparison(budgetRows,actualRows,notice='',savedMode=null) {
  const totals=new Map();
  let income=0;
  for (const row of budgetRows) {
@@ -525,18 +525,44 @@ function spendingComparison(budgetRows,actualRows,notice='') {
  const masked=percentOnly();
  const overview=categories.length?table(categories,['category',masked?'income_share':'amount'])
   :'<p class="caption">선택한 달에 등록된 예산 항목이 없습니다.</p>';
- const eventCount=actualRows.filter(row=>row.event_expense).length;
- const {comparisons,pending}=compareSpending(budgetRows,actualRows,excludeEventExpenses);
+ const eventCount=actualRows.reduce((count,row)=>count+(row.event_expense?(row.transaction_count ?? 1):0),0);
+ const {comparisons,pending}=compareSpending(budgetRows,actualRows,savedMode ?? excludeEventExpenses);
  const fields=masked?['category','subcategory','budget_ratio']
   :['category','subcategory','budget_amount','actual_amount','budget_remaining','budget_ratio'];
  const matched=comparisons.length?table(comparisons,fields):'<p class="caption">연결된 실제 소비가 없습니다.</p>';
  const review=pending.length?`<details class="spending-review"><summary>매칭 보류 · ${pending.length}개 분류</summary>
   ${table(pending,['category','subcategory','transaction_count'])}</details>`:'';
- return panel('예산 대비 지출',`<div class="actual-table"><h3>예산 항목(1차)</h3>${overview}</div>
-  <div class="actual-table"><h3>연결된 실제 소비</h3>${notice || matched}${review}</div>${notice?'':nonSalaryIncomeSection(actualRows)}`,notice?'':`<label class="expense-event-toggle">
+ return panel(savedMode===true?'이벤트 지출 제외':'예산 대비 지출',`<div class="actual-table"><h3>예산 항목(1차)</h3>${overview}</div>
+  <div class="actual-table"><h3>연결된 실제 소비</h3>${notice || matched}${review}</div>${notice?'':nonSalaryIncomeSection(actualRows)}`,notice || savedMode!==null?'':`<label class="expense-event-toggle">
   <input type="checkbox" id="exclude-event-expenses" ${excludeEventExpenses?'checked':''}>
   이벤트 지출 제외 (${eventCount}건)</label>`,
   masked?'예산 항목의 비율은 선택한 달의 예산 수입을 기준으로 표시합니다.':'선택한 달의 예산과 연결된 실제 소비를 확인할 수 있습니다.');
+}
+function closingComparison(snapshot) {
+ const {budget_rows:budgets,actual_rows:actuals}=snapshot;
+ const excluded=actuals.some(row=>row.event_expense)
+  ?`<details class="actual-table"><summary>이벤트 지출 제외 비교 보기</summary>${spendingComparison(budgets,actuals,'',true)}</details>`:'';
+ return spendingComparison(budgets,actuals,'',false)+excluded;
+}
+function actualClosingHistory(month,details) {
+ const rows=[...details.items].sort((a,b)=>Number(b.revision)-Number(a.revision));
+ const current=rows[0];
+ const currentSnapshot=details.snapshots[current?.closing_id];
+ const previous=rows.find(row=>details.snapshots[row.closing_id]);
+ const memo=details.snapshots[previous?.closing_id]?.memo || '';
+ const versions=rows.filter(row=>details.snapshots[row.closing_id]).map((row,index)=>{
+  const snapshot=details.snapshots[row.closing_id];
+  return `<details class="actual-table" ${index===0?'open':''}>
+   <summary>리비전 ${esc(row.revision)} · ${esc(display(row,'closed_at'))}</summary>
+   ${snapshot.memo?`<p class="closing-memo">${esc(snapshot.memo)}</p>`:''}
+   ${closingComparison(snapshot)}</details>`;
+ }).join('');
+ const content=`<label>월별 메모<textarea id="closing-memo" maxlength="1000" rows="3" ${writable?'':'readonly'}>${esc(memo)}</textarea></label>
+  <div id="close-preview"></div>${versions || '<p class="caption">저장된 예산 대비 지출이 없습니다.</p>'}`;
+ const actions=`<button data-action="preview-actual-closing" ${writable && actualsEnabled?'':'disabled'}>${currentSnapshot?'새 리비전 미리보기':'마감 미리보기'}</button>
+  ${currentSnapshot?`<button data-action="save-closing-memo" data-version="${esc(current.revision)}" ${writable?'':'disabled'}>메모 저장</button>`:''}
+  ${current?.status==='closed'?`<button data-action="reopen" ${writable?'':'disabled'}>선택 월 재개</button>`:''}`;
+ return panel('월마감',content,actions,`${month}의 예산 대비 지출과 메모를 리비전별로 저장합니다. 월 예산을 수정하려면 먼저 선택 월을 재개하세요.`);
 }
 function actualPage({actuals, error, budgetRows=[], budgetError}) {
  let notice='';
@@ -708,9 +734,9 @@ async function render(focusFilter=null) {
     '토스증권·ISA 열은 실제 연결된 계좌 기준으로 집계합니다.');
    html+=panel('배당 내역',detailFilters+dividendAccountSections(dividendVisible),button('dividends'));
   } else if(page==='history') {
-   const [rows, history]=await Promise.all([api('/closings'),api('/net-worth/history')]);
+   const [rows, history, details]=await Promise.all([api('/closings'),api('/net-worth/history'),api('/closings/'+month)]);
    collections.closings=rows;
-   html=panel('월마감',`<p class="section-note">${esc(month)}월의 잔액과 예산을 검토하고 확정합니다. 마감한 기간은 잠기며 재개할 때 새 리비전을 생성합니다.</p><div id="close-preview"></div>`,`<button data-action="preview" ${writable?'':'disabled'}>마감 미리보기</button><button data-action="reopen" ${writable?'':'disabled'}>선택 월 재개</button>`);
+   html=actualsEnabled || Object.keys(details.snapshots).length?actualClosingHistory(month,details):panel('월마감',`<p class="section-note">${esc(month)}월의 잔액과 예산을 검토하고 확정합니다. 마감한 기간은 잠기며 재개할 때 새 리비전을 생성합니다.</p><div id="close-preview"></div>`,`<button data-action="preview" ${writable?'':'disabled'}>마감 미리보기</button><button data-action="reopen" ${writable?'':'disabled'}>선택 월 재개</button>`);
    html+=panel('순자산 추이',chart(history))+panel('리비전 이력',table(rows,['month','revision','status','net_worth','budget_balance','closed_at']));
   } else if(page==='settings') {
    const s=await api('/settings');
@@ -1169,6 +1195,25 @@ workspace.addEventListener('click',async e=>{
    }
   }
   else if(el.dataset.action==='display-name'){const name=prompt('표시 이름',settings.items.find(r=>r.key==='display_name')?.value || '나의 재무');if(name){await api('/settings','PATCH',{display_name:name,expected_version:settings.version});message('표시 이름을 저장했습니다.');await render();}}
+  else if(el.dataset.action==='preview-actual-closing'){
+   const month=monthInput.value;
+   const result=await api('/closings/'+month+'/actual-preview','POST',{});
+   if (month!==monthInput.value) return;
+   closingPreview=result;
+   $('#close-preview').innerHTML=closingComparison(result.snapshot)
+    +'<button class="primary" data-action="finalize-actual-closing">검토한 내용으로 마감 확정</button>';
+  }
+  else if(el.dataset.action==='finalize-actual-closing' && closingPreview?.month===monthInput.value){
+   const {month,revision,data_hash}=closingPreview;
+   await api('/closings/'+month+'/actual-finalize','POST',{expected_version:revision,data_hash,memo:$('#closing-memo').value});
+   message('예산 대비 지출과 메모를 저장했습니다.');
+   await render();
+  }
+  else if(el.dataset.action==='save-closing-memo'){
+   await api('/closings/'+monthInput.value+'/memo','PATCH',{expected_version:Number(el.dataset.version),memo:$('#closing-memo').value});
+   message('메모를 새 리비전으로 저장했습니다.');
+   await render();
+  }
   else if(el.dataset.action==='preview'){closingPreview=await api('/closings/'+monthInput.value+'/preview','POST',{expected_version:0});$('#close-preview').innerHTML=table([closingPreview.summary],['assets_total','liabilities_total','net_worth','budget_balance','portfolio_profit'])+closingPreview.blockers.map(s=>`<p class="error">${esc(s)}</p>`).join('')+`<p class="caption">상세 내역 ${closingPreview.details.length}개 · 리비전 ${closingPreview.revision}</p><button class="primary" data-action="finalize" ${closingPreview.can_finalize?'':'disabled'}>검토한 내용으로 마감 확정</button>`;}
   else if(el.dataset.action==='finalize'&&closingPreview){await api('/closings/'+closingPreview.month+'/finalize','POST',{expected_version:closingPreview.revision,data_hash:closingPreview.data_hash});message('월마감을 완료했습니다.');await render();}
   else if(el.dataset.action==='reopen'){const rows=collections.closings.filter(r=>r.month===monthInput.value).sort((a,b)=>b.revision-a.revision);if(!rows.length)throw new Error('재개할 마감이 없습니다.');if(confirm('기존 마감은 보존하고 새 리비전으로 재개할까요?')){await api('/closings/'+monthInput.value+'/reopen','POST',{expected_version:Number(rows[0].revision)});message('새 리비전으로 재개했습니다.');await render();}}

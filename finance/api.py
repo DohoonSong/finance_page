@@ -2,6 +2,7 @@ import hashlib
 import json
 import re
 from datetime import datetime
+from pathlib import Path
 from zoneinfo import ZoneInfo
 from google.auth.exceptions import GoogleAuthError
 from gspread.exceptions import APIError, SpreadsheetNotFound
@@ -10,6 +11,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 from .actuals import download_latest, monthly_actuals, publish
 from .auth import login_required
 from .deployment import deployment_config
+from .expense_events import read_events, save_event
 from .schema import AppError
 from .services import (CATEGORY_TABLES, DIVIDEND_GROUPS, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, copy_budget, create_dividend_batch, date_value, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
 from .store import GoogleSheets, operation
@@ -230,7 +232,7 @@ def settings():
     return ok(repository().mutate(g.request_id, ['settings', value], plan))
 
 
-@bp.route('/actual-transactions', methods=['GET', 'POST'])
+@bp.route('/actual-transactions', methods=['GET', 'POST', 'PATCH'])
 def actual_transactions():
     repo = repository()
     folder = current_app.config['CLEV_BACKUP_FOLDER_ID']
@@ -245,7 +247,23 @@ def actual_transactions():
             book = repo.backend.book
             if request.method == 'POST':
                 return ok(publish(book, item, rows))
-            return ok(monthly_actuals(book, selected_month()))
+            actuals = monthly_actuals(book, selected_month())
+            path = Path(repo.db_path).with_name('expense_events.xlsx')
+            events = read_events(path)
+            if request.method == 'PATCH':
+                value = body(('source_id', 'selected'))
+                source_id, selected = value.get('source_id'), value.get('selected')
+                if not isinstance(source_id, str) or not source_id or type(selected) is not bool:
+                    raise AppError('거래 ID와 이벤트 지출 선택 여부가 필요합니다.')
+                expense = next((row for row in actuals['items']
+                                if row['source_id'] == source_id and row['flow_type'] == 'expense'), None)
+                if expense is None:
+                    raise AppError('선택한 달에서 해당 지출을 찾을 수 없습니다.', 404, 'expense_not_found')
+                save_event(path, events, expense, selected)
+                return ok({'source_id': source_id, 'event_expense': selected})
+            for row in actuals['items']:
+                row['event_expense'] = row['flow_type'] == 'expense' and row['source_id'] in events
+            return ok(actuals)
     except (APIError, GoogleAuthError, OSError, RequestException, SpreadsheetNotFound) as exc:
         error = exc if isinstance(exc, APIError) else exc.__cause__
         status = error.response.status_code if isinstance(error, APIError) else None

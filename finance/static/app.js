@@ -44,6 +44,8 @@ const titles = {'accounts':'계좌','asset-items':'자산 항목','budgets':'예
 const idKeys = {'accounts':'account_id','asset-items':'asset_id','budgets':'budget_id','recurring-items':'recurring_id','asset-snapshots':'snapshot_id','liabilities':'loan_id','liability-snapshots':'snapshot_id','holdings':'holding_id','dividends':'dividend_id','realized-gains':'gain_id'};
 let budgetView = null;
 let actualView = null;
+let excludeEventExpenses = false;
+const pendingExpenseEvents = new Set();
 let dividendVisible = [];
 const dividendAccountViews = new Map();
 const recordsPerPage = 10;
@@ -129,9 +131,16 @@ function dividendSymbolCell(symbol) {
  }
  return `<td title="${esc(symbol)}">${esc(prefix+suffix)}</td>`;
 }
+function tableCell(row, field, resource) {
+ if (resource==='dividends' && field==='symbol') return dividendSymbolCell(row.dividend_name || display(row,field));
+ if (field==='event_expense') return `<td><input type="checkbox" class="expense-event-checkbox"
+  aria-label="이벤트 지출 지정 (${esc(row.date)}, ${esc(row.source_id)})" data-expense-event="${esc(row.source_id)}"
+  ${row.event_expense?'checked':''} ${writable && !pendingExpenseEvents.has(row.source_id)?'':'disabled'}></td>`;
+ return `<td>${esc(display(row,field))}</td>`;
+}
 function table(rows, fields, resource) {
  if (!rows.length) return empty();
- return `<div class="table-wrap"><table><thead><tr>${fields.map(f=>`<th scope="col">${esc(resource==='dividends' && f==='symbol'?'종목명':labels[f] || f)}</th>`).join('')}${resource?'<th scope="col">관리</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr>${fields.map(f=>resource==='dividends' && f==='symbol'?dividendSymbolCell(r.dividend_name || display(r,f)):`<td>${esc(display(r,f))}</td>`).join('')}${resource?`<td><button data-edit="${resource}" data-id="${esc(r[idKeys[resource]])}" ${writable?'':'disabled'}>수정</button>${resource==='budgets'?`<button data-delete="${esc(r.budget_id)}" ${writable?'':'disabled'}>삭제</button>`:''}</td>`:''}</tr>`).join('')}</tbody></table></div>`;
+ return `<div class="table-wrap"><table><thead><tr>${fields.map(f=>`<th scope="col">${esc(resource==='dividends' && f==='symbol'?'종목명':f==='event_expense'?'이벤트 지출':labels[f] || f)}</th>`).join('')}${resource?'<th scope="col">관리</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr>${fields.map(f=>tableCell(r,f,resource)).join('')}${resource?`<td><button data-edit="${resource}" data-id="${esc(r[idKeys[resource]])}" ${writable?'':'disabled'}>수정</button>${resource==='budgets'?`<button data-delete="${esc(r.budget_id)}" ${writable?'':'disabled'}>삭제</button>`:''}</td>`:''}</tr>`).join('')}</tbody></table></div>`;
 }
 function chart(rows) {
  if (!rows.length) return empty('월마감을 완료하면 순자산 추이가 여기에 표시됩니다.');
@@ -399,7 +408,7 @@ function actualExpenseGroups(rows, fields, income, budgetRows) {
   ${Array.from(group.subgroups,([subcategory,subgroup])=>`<details class="actual-expense-detail">
    <summary><span class="actual-expense-line"><span>${esc(subcategory || '미분류')}</span>
     <strong>${budgetValue(subgroup.amount,income)}</strong></span></summary>
-   ${table(subgroup.rows,detailsFields)}
+   ${table(subgroup.rows,[...detailsFields,'event_expense'])}
   </details>`).join('')}
  </details>`;
  }).join('');
@@ -453,7 +462,7 @@ function spendingBudget(rows,rule) {
  ));
  return matching.length?matching.reduce((sum,row)=>sum+Number(row.amount),0):null;
 }
-function compareSpending(budgetRows,actualRows) {
+function compareSpending(budgetRows,actualRows,excludeEvents=false) {
  const budgets=new Map(), pending=new Map();
  for (const row of actualRows) {
   if (row.flow_type!=='expense') continue;
@@ -466,6 +475,7 @@ function compareSpending(budgetRows,actualRows) {
    const budget_amount=spendingBudget(budgetRows,rule);
    if (budget_amount!==null) budgets.set(source,{category:source,subcategory:rule.label,budget_amount,actual_amount:0});
   }
+  if (excludeEvents && row.event_expense) continue;
   const target=budgets.get(source);
   if (target) target.actual_amount+=Number(row.amount);
   else {
@@ -492,14 +502,17 @@ function spendingComparison(budgetRows,actualRows,notice='') {
  const masked=percentOnly();
  const overview=categories.length?table(categories,['category',masked?'income_share':'amount'])
   :'<p class="caption">선택한 달에 등록된 예산 항목이 없습니다.</p>';
- const {comparisons,pending}=compareSpending(budgetRows,actualRows);
+ const eventCount=actualRows.filter(row=>row.event_expense).length;
+ const {comparisons,pending}=compareSpending(budgetRows,actualRows,excludeEventExpenses);
  const fields=masked?['category','subcategory','budget_ratio']
   :['category','subcategory','budget_amount','actual_amount','budget_remaining','budget_ratio'];
  const matched=comparisons.length?table(comparisons,fields):'<p class="caption">연결된 실제 소비가 없습니다.</p>';
  const review=pending.length?`<details class="spending-review"><summary>매칭 보류 · ${pending.length}개 분류</summary>
   ${table(pending,['category','subcategory','transaction_count'])}</details>`:'';
  return panel('예산 대비 지출',`<div class="actual-table"><h3>예산 항목(1차)</h3>${overview}</div>
-  <div class="actual-table"><h3>연결된 실제 소비</h3>${notice || matched}${review}</div>`,'',
+  <div class="actual-table"><h3>연결된 실제 소비</h3>${notice || matched}${review}</div>`,notice?'':`<label class="expense-event-toggle">
+  <input type="checkbox" id="exclude-event-expenses" ${excludeEventExpenses?'checked':''}>
+  이벤트 지출 제외 (${eventCount}건)</label>`,
   masked?'예산 항목의 비율은 선택한 달의 예산 수입을 기준으로 표시합니다.':'선택한 달의 예산과 연결된 실제 소비를 확인할 수 있습니다.');
 }
 function actualPage({actuals, error, budgetRows=[], budgetError}) {
@@ -511,10 +524,11 @@ function actualPage({actuals, error, budgetRows=[], budgetError}) {
  }
  const comparison=budgetError?panel('예산 대비 지출','<p class="error">예산을 불러오지 못했습니다.</p>'+notice)
   :spendingComparison(budgetRows,actuals?.filename?actuals.items:[],notice);
- if (notice) return comparison;
+ const comparisonSection=`<div id="actual-comparison">${comparison}</div>`;
+ if (notice) return comparisonSection;
  const income=actuals.totals.income;
  const totals=`실제 수입 ${budgetValue(income,income)} · 실제 소비 ${budgetValue(actuals.totals.expense,income)}`;
- return comparison+panel('실제 수입·지출',`<div id="actual-details">${actualDetails(actuals,budgetRows)}</div>`,'',
+ return comparisonSection+panel('실제 수입·지출',`<div id="actual-details">${actualDetails(actuals,budgetRows)}</div>`,'',
   totals+(percentOnly()?'':' · 백업 '+actuals.filename));
 }
 function budgetSpendingComposition(rows,summary) {
@@ -1137,7 +1151,49 @@ workspace.addEventListener('click',async e=>{
   else if(el.dataset.action==='reopen'){const rows=collections.closings.filter(r=>r.month===monthInput.value).sort((a,b)=>b.revision-a.revision);if(!rows.length)throw new Error('재개할 마감이 없습니다.');if(confirm('기존 마감은 보존하고 새 리비전으로 재개할까요?')){await api('/closings/'+monthInput.value+'/reopen','POST',{expected_version:Number(rows[0].revision)});message('새 리비전으로 재개했습니다.');await render();}}
  } catch(err){message(err.message,true);} finally{el.disabled=false;}
 });
+function refreshSpendingComparison() {
+ const {actuals,budgetRows=[],budgetError}=actualView;
+ const section=$('#actual-comparison');
+ if (section && !budgetError) section.innerHTML=spendingComparison(budgetRows,actuals.items);
+}
+async function changeExpenseEvent(input) {
+ const view=actualView;
+ const sourceId=input.dataset.expenseEvent;
+ const row=view.actuals.items.find(item=>item.source_id===sourceId);
+ const selected=input.checked;
+ if (!row || pendingExpenseEvents.has(sourceId)) return;
+ pendingExpenseEvents.add(sourceId);
+ input.disabled=true;
+ try {
+  const result=await api('/actual-transactions?month='+encodeURIComponent(view.actuals.month),'PATCH',
+   {source_id:sourceId,selected});
+  row.event_expense=result.event_expense;
+ } catch (err) {
+  message(err.message,true);
+ } finally {
+  pendingExpenseEvents.delete(sourceId);
+  const current=actualView.actuals?.items.find(item=>item.source_id===sourceId);
+  if (current && current!==row && actualView.actuals.month===view.actuals.month) current.event_expense=row.event_expense;
+  for (const checkbox of workspace.querySelectorAll('[data-expense-event]')) {
+   if (checkbox.dataset.expenseEvent===sourceId && current) {
+    checkbox.checked=current.event_expense;
+    checkbox.disabled=!writable;
+   }
+  }
+  if (current) refreshSpendingComparison();
+ }
+}
 workspace.addEventListener('change',e=>{
+ if (e.target.id==='exclude-event-expenses') {
+  excludeEventExpenses=e.target.checked;
+  refreshSpendingComparison();
+  $('#exclude-event-expenses')?.focus({preventScroll:true});
+  return;
+ }
+ if ('expenseEvent' in e.target.dataset) {
+  changeExpenseEvent(e.target);
+  return;
+ }
  const key=e.target.dataset.filter;
  if (key) changeFilter(key,e.target.value);
 });

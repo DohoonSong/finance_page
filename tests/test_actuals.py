@@ -72,3 +72,49 @@ def test_publish_is_idempotent_and_monthly_read_uses_index():
     new_source = {**source, 'id': 'backup2', 'modifiedTime': '2026-11-25T14:39:52Z'}
     assert publish(book, new_source, [income])['count'] == 1
     assert book.values_batch_update.call_args.args[0]['data'][0]['values'][-2:] == [[''] * 9] * 2
+
+
+def test_expense_events_persist_separately_from_import(app, client, send, monkeypatch):
+    from pathlib import Path
+
+    from openpyxl import load_workbook
+
+    from finance.store import GoogleSheets
+
+    repo = app.extensions['repository']
+    repo.backend = GoogleSheets('test-book', 'not-used')
+    repo.backend._book = Mock()
+    app.config['CLEV_BACKUP_FOLDER_ID'] = 'test_folder'
+    expense = dict(zip(HEADER, ['spendinglist:1', '2026-11-02', 'expense', 300,
+                                '식비', '외식', '=2+2', '', '카드']))
+    income = {**expense, 'source_id': 'earninglist:1', 'flow_type': 'income'}
+    monkeypatch.setattr('finance.api.monthly_actuals', lambda book, month: {
+        'month': month, 'items': [expense.copy(), income.copy()],
+        'totals': {'expense': 300, 'income': 300, 'transfer': 0}, 'filename': 'backup.db',
+    })
+    download = Mock(return_value=({}, []))
+    publish_snapshot = Mock(return_value={'changed': True})
+    monkeypatch.setattr('finance.api.download_latest', download)
+    monkeypatch.setattr('finance.api.publish', publish_snapshot)
+    endpoint = '/actual-transactions?month=2026-11'
+    path = Path(repo.db_path).with_name('expense_events.xlsx')
+
+    assert send(endpoint, {'source_id': income['source_id'], 'selected': True}, 'PATCH').status_code == 404
+    assert not path.exists()
+    payload = {'source_id': expense['source_id'], 'selected': True}
+    assert send(endpoint, payload, 'PATCH').json['data']['event_expense'] is True
+    original = path.read_bytes()
+    assert send(endpoint, payload, 'PATCH').status_code == 200
+    assert send('/actual-transactions', {'confirm': True}).status_code == 200
+    assert path.read_bytes() == original
+    publish_snapshot.assert_called_once()
+    repo.backend.book.values_batch_update.assert_not_called()
+    result = client.get('/api/v1' + endpoint).json['data']
+    assert [row['event_expense'] for row in result['items']] == [True, False]
+    assert result['totals']['expense'] == 300
+    workbook = load_workbook(path)
+    assert workbook.active['G2'].value == '=2+2'
+    assert workbook.active['G2'].data_type == 's'
+    workbook.close()
+    assert send(endpoint, {**payload, 'selected': False}, 'PATCH').status_code == 200
+    assert not client.get('/api/v1' + endpoint).json['data']['items'][0]['event_expense']

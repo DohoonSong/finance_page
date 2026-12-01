@@ -69,3 +69,5 @@
 배당 일괄 등록의 각 `items` 항목에는 `account_id`, `gross_amount`, 선택 필드 `dividend_group`, `symbol`을 전달합니다. 종목 코드는 선택한 계좌의 보유종목에서 가져옵니다. 통화는 계좌에서 가져오며 세금은 0으로 저장합니다. 유효하지 않은 항목이 있으면 요청 전체가 거부됩니다.
 
 `POST /budgets/<month>/save-template`은 선택 월의 항목을 반복 템플릿으로 복사합니다. `POST /budgets/<month>/load-template`은 해당 월에 활성화된 템플릿으로 비어 있는 월의 예산을 생성합니다. 두 경로의 본문은 `{}`입니다.
+
+`PATCH /actual-transactions?month=YYYY-MM`의 본문은 `source_id`와 불리언 `selected`입니다. 선택한 달의 소비 거래에만 적용되며, 선택 상태는 별도 Excel 파일에 저장합니다. 월별 조회 결과에는 거래별 `event_expense`가 포함됩니다.

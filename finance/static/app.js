@@ -489,6 +489,29 @@ function compareSpending(budgetRows,actualRows,excludeEvents=false) {
  }));
  return {comparisons,pending:[...pending.values()]};
 }
+function nonSalaryIncomeSection(rows) {
+ const groups=new Map();
+ let income=0, total=0;
+ for (const row of rows) {
+  if (row.flow_type!=='income') continue;
+  const amount=Number(row.amount);
+  income+=amount;
+  const category=row.category?.trim() || '미분류';
+  const subcategory=row.subcategory?.trim() || '';
+  if (category==='급여' || subcategory==='급여') continue;
+  const key=spendingPath(category,subcategory);
+  if (!groups.has(key)) groups.set(key,{category,subcategory,amount:0});
+  groups.get(key).amount+=amount;
+  total+=amount;
+ }
+ const entries=[...groups.values()].sort((a,b)=>a.category.localeCompare(b.category,'ko')
+  || a.subcategory.localeCompare(b.subcategory,'ko'));
+ const content=entries.length
+  ?table([...entries,{category:'합계',amount:total}].map(row=>({...row,income_share:incomeShare(row.amount,income)})),
+   percentOnly()?['category','subcategory','income_share']:['category','subcategory','amount'])
+  :'<p class="caption">급여 외 수입이 없습니다.</p>';
+ return `<div class="actual-table"><h3>급여 외 수입</h3>${content}</div>`;
+}
 function spendingComparison(budgetRows,actualRows,notice='') {
  const totals=new Map();
  let income=0;
@@ -510,7 +533,7 @@ function spendingComparison(budgetRows,actualRows,notice='') {
  const review=pending.length?`<details class="spending-review"><summary>매칭 보류 · ${pending.length}개 분류</summary>
   ${table(pending,['category','subcategory','transaction_count'])}</details>`:'';
  return panel('예산 대비 지출',`<div class="actual-table"><h3>예산 항목(1차)</h3>${overview}</div>
-  <div class="actual-table"><h3>연결된 실제 소비</h3>${notice || matched}${review}</div>`,notice?'':`<label class="expense-event-toggle">
+  <div class="actual-table"><h3>연결된 실제 소비</h3>${notice || matched}${review}</div>${notice?'':nonSalaryIncomeSection(actualRows)}`,notice?'':`<label class="expense-event-toggle">
   <input type="checkbox" id="exclude-event-expenses" ${excludeEventExpenses?'checked':''}>
   이벤트 지출 제외 (${eventCount}건)</label>`,
   masked?'예산 항목의 비율은 선택한 달의 예산 수입을 기준으로 표시합니다.':'선택한 달의 예산과 연결된 실제 소비를 확인할 수 있습니다.');
@@ -522,7 +545,7 @@ function actualPage({actuals, error, budgetRows=[], budgetError}) {
   const help=actualsEnabled?'설정에서 최신 ClevMoney 백업을 가져오면 거래가 표시됩니다.':'서버에서 ClevMoney 백업 연동을 설정하면 사용할 수 있습니다.';
   notice=`<p class="section-note">${help}</p><a href="/settings">설정으로 이동</a>`;
  }
- const comparison=budgetError?panel('예산 대비 지출','<p class="error">예산을 불러오지 못했습니다.</p>'+notice)
+ const comparison=budgetError?panel('예산 대비 지출','<p class="error">예산을 불러오지 못했습니다.</p>'+(notice || nonSalaryIncomeSection(actuals.items)))
   :spendingComparison(budgetRows,actuals?.filename?actuals.items:[],notice);
  const comparisonSection=`<div id="actual-comparison">${comparison}</div>`;
  if (notice) return comparisonSection;

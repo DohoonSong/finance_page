@@ -70,4 +70,4 @@
 
 `POST /budgets/<month>/save-template`은 선택 월의 항목을 반복 템플릿으로 복사합니다. `POST /budgets/<month>/load-template`은 해당 월에 활성화된 템플릿으로 비어 있는 월의 예산을 생성합니다. 두 경로의 본문은 `{}`입니다.
 
-`PATCH /actual-transactions?month=YYYY-MM`의 본문은 `source_id`와 불리언 `selected`입니다. 선택한 달의 소비 거래에만 적용되며, 선택 상태는 별도 Excel 파일에 저장합니다. 월별 조회 결과에는 거래별 `event_expense`가 포함됩니다.
+`PATCH /actual-transactions?month=YYYY-MM`의 본문은 `source_id`와 불리언 `selected`입니다. 선택한 달의 소비 거래에만 적용되며, 선택 상태는 기존 Google Sheets의 `settings` 탭에 저장합니다. 가져온 거래에는 체크를 기록하지 않습니다. 월별 조회 결과에는 거래별 `event_expense`가 포함됩니다.

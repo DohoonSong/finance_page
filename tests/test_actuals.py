@@ -77,13 +77,16 @@ def test_publish_is_idempotent_and_monthly_read_uses_index():
 def test_expense_events_persist_separately_from_import(app, client, send, monkeypatch):
     from pathlib import Path
 
-    from openpyxl import load_workbook
+    from openpyxl import Workbook
 
-    from finance.store import GoogleSheets
+    from finance.store import GoogleSheets, MemorySheets
 
     repo = app.extensions['repository']
     repo.backend = GoogleSheets('test-book', 'not-used')
     repo.backend._book = Mock()
+    sheets = MemorySheets()
+    monkeypatch.setattr(repo.backend, 'read', sheets.read)
+    monkeypatch.setattr(repo.backend, 'apply', sheets.apply)
     app.config['CLEV_BACKUP_FOLDER_ID'] = 'test_folder'
     expense = dict(zip(HEADER, ['spendinglist:1', '2026-11-02', 'expense', 300,
                                 '식비', '외식', '=2+2', '', '카드']))
@@ -103,18 +106,32 @@ def test_expense_events_persist_separately_from_import(app, client, send, monkey
     assert not path.exists()
     payload = {'source_id': expense['source_id'], 'selected': True}
     assert send(endpoint, payload, 'PATCH').json['data']['event_expense'] is True
-    original = path.read_bytes()
+    assert not path.exists()
     assert send(endpoint, payload, 'PATCH').status_code == 200
     assert send('/actual-transactions', {'confirm': True}).status_code == 200
-    assert path.read_bytes() == original
     publish_snapshot.assert_called_once()
     repo.backend.book.values_batch_update.assert_not_called()
+    assert sheets.cells['settings'][1][:2] == ['expense_event/spendinglist:1', 'selected']
     result = client.get('/api/v1' + endpoint).json['data']
     assert [row['event_expense'] for row in result['items']] == [True, False]
     assert result['totals']['expense'] == 300
-    workbook = load_workbook(path)
-    assert workbook.active['G2'].value == '=2+2'
-    assert workbook.active['G2'].data_type == 's'
-    workbook.close()
+
     assert send(endpoint, {**payload, 'selected': False}, 'PATCH').status_code == 200
+    workbook = Workbook()
+    workbook.active.append([*HEADER, 'selected_at'])
+    workbook.active.append([*[expense[key] for key in HEADER], '2026-11-03'])
+    workbook.active.append(['spendinglist:2', *[expense[key] for key in HEADER[1:]], '2026-11-03'])
+    workbook.save(path)
+    workbook.close()
+    original = path.read_bytes()
+    runner = app.test_cli_runner()
+    migrated = runner.invoke(args=['migrate-expense-events'])
+    assert migrated.exit_code == 0, migrated.output
+    assert '1건' in migrated.output
+    assert '0건' in runner.invoke(args=['migrate-expense-events']).output
+    assert path.read_bytes() == original
     assert not client.get('/api/v1' + endpoint).json['data']['items'][0]['event_expense']
+    assert sheets.cells['settings'][1][:2] == ['expense_event/spendinglist:1', 'unselected']
+    assert sheets.cells['settings'][2][:2] == ['expense_event/spendinglist:2', 'selected']
+    assert not any(row['key'].startswith('expense_event/')
+                   for row in client.get('/api/v1/settings').json['data']['items'])

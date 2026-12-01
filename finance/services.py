@@ -22,11 +22,12 @@ BUDGET_CATEGORY_FIELDS = ('category_2', 'category_3')
 DIVIDEND_GROUPS = ('토스증권', 'ISA')
 DIVIDEND_GROUP_PREFIX = 'dividend_group/'
 RECURRING_SOURCE_PREFIX = 'recurring_source/'
+EXPENSE_EVENT_PREFIX = 'expense_event/'
 
 
 def visible_settings(data):
     return [row for row in data['settings']
-            if not str(row['key']).startswith((CATEGORY_PREFIX, BUDGET_CATEGORY_PREFIX, DIVIDEND_GROUP_PREFIX, RECURRING_SOURCE_PREFIX))]
+            if not str(row['key']).startswith((CATEGORY_PREFIX, BUDGET_CATEGORY_PREFIX, DIVIDEND_GROUP_PREFIX, RECURRING_SOURCE_PREFIX, EXPENSE_EVENT_PREFIX))]
 
 
 def budget_categories(data):

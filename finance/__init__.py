@@ -110,4 +110,6 @@ def create_app(config=None, backend=None):
 
     from .formulas import register_cli
     register_cli(app)
+    from .expense_events import register_cli as register_expense_cli
+    register_expense_cli(app)
     return app

@@ -704,7 +704,7 @@ async function render(focusFilter=null) {
    const [accounts, items, loans, snaps, summary]=await Promise.all([getCollection('accounts'),getCollection('asset-items'),getCollection('liabilities'),getCollection('asset-snapshots'),api('/assets?date='+month+'-'+new Date(Number(year),Number(month.slice(5)),0).getDate())]);
    const k=summary.by_currency.KRW;
    html=`<div class="cards asset-cards">${card('일반 자산 + 투자',money(k.assets_total),'선택 월말 기준 · KRW',true)}${card('등록 자산',items.length+'개','투자 계좌는 보유종목으로 관리')}</div>`;
-   const assetEdit=items.length?`<label>자산 항목 수정 <select id="asset-to-edit">${selectOptions(items.map(item=>[item.asset_id,item.name]),'','선택하세요')}</select></label>
+   const assetEdit=items.length?`<label>자산 항목 수정 <select id="asset-to-edit">${selectOptions(items.map(item=>[item.asset_id,item.name]),items.length===1?items[0].asset_id:'','수정할 자산 선택')}</select></label>
     <button data-action="edit-asset-item" ${writable?'':'disabled'}>수정</button>`:'';
    const balances=table(summary.balance_groups || [],['kind','name','currency','amount']);
    const history=`<details class="asset-records"><summary>개별 자산 기록</summary>${table(snaps,['date','asset_id','amount','note'],'asset-snapshots')}</details>`;
@@ -1158,8 +1158,13 @@ workspace.addEventListener('click',async e=>{
    openAmountBatch('dividends',rows,accountById(id).name+' 배당 일괄 수정');
   }
   else if(el.dataset.action==='edit-asset-item'){
-   const id=$('#asset-to-edit').value;
-   if (id) await openEditor('asset-items',id);
+   const picker=$('#asset-to-edit');
+   if (!picker.value) {
+    picker.focus();
+    message('수정할 자산 항목을 먼저 선택하세요.',true);
+    return;
+   }
+   await openEditor('asset-items',picker.value);
   }
   else if(el.dataset.edit) await openEditor(el.dataset.edit,el.dataset.id);
   else if(el.dataset.delete){const row=collections.budgets.find(r=>r.budget_id===el.dataset.delete);if(confirm(`“${row.item}” 예산을 삭제할까요?`)){await api('/budgets/'+row.budget_id,'DELETE',{expected_version:Number(row.version)});message('삭제했습니다.');await render();}}

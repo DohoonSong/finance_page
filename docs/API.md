@@ -25,7 +25,7 @@
 | `/budgets?month=YYYY-MM`, `/budgets/{id}` | GET, POST / PATCH, DELETE | 월별 예산 |
 | `/budget-summary?month=YYYY-MM` | GET | 5가지 흐름별 합계. 선택 파라미터 `category`로 예산 분류 필터 |
 | `/budgets/{month}/copy` | POST | `source_month`, `expected_version: 0`. 비어 있는 월만 가능 |
-| `/recurring-items`, `/recurring-items/{id}` | GET, POST / PATCH | 반복 템플릿 |
+| `/recurring-items`, `/recurring-items/{id}` | GET, POST / PATCH, DELETE | 반복 템플릿 |
 | `/assets?date=YYYY-MM-DD` | GET | 통화별 자산·부채·순자산과 근거 |
 | `/asset-snapshots`, `/asset-snapshots/{id}` | GET, POST / PATCH, DELETE | 자산 스냅샷 |
 | `/liabilities`, `/liabilities/{id}` | GET, POST / PATCH, DELETE | KRW 대출 |

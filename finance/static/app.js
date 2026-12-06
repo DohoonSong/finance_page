@@ -155,7 +155,7 @@ function tableCell(row, field, resource) {
   ${row.event_expense?'checked':''} ${writable && !pendingExpenseEvents.has(row.source_id)?'':'disabled'}></td>`;
  return `<td>${esc(display(row,field))}</td>`;
 }
-const deletableRecords = new Set(['holdings','dividends','realized-gains','asset-snapshots','liabilities','liability-snapshots']);
+const deletableRecords = new Set(['recurring-items','holdings','dividends','realized-gains','asset-snapshots','liabilities','liability-snapshots']);
 function recordDeleteButton(resource,row) {
  const disabled=writable?'':'disabled';
  if (resource==='budgets') return `<button data-delete="${esc(row.budget_id)}" ${disabled}>삭제</button>`;
@@ -1249,7 +1249,7 @@ workspace.addEventListener('click',async e=>{
    }
    const row=collections[resource].find(entry=>entry[idKeys[resource]]===id);
    if (!row) return;
-   const name=row.name || row.symbol || (row.asset_id && display(row,'asset_id'))
+   const name=row.name || row.item || row.symbol || (row.asset_id && display(row,'asset_id'))
     || (row.loan_id && display(row,'loan_id')) || accountById(row.account_id)?.name;
    const date=row.date || row.payment_date || row.trade_date;
    const target=[date,name,titles[resource]].filter(Boolean).join(' ');

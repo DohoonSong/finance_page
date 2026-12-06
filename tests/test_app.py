@@ -542,6 +542,13 @@ def test_month_budget_template_round_trip(send, client):
         source[k] for k in ('category', 'category_2', 'category_3', 'item', 'note', 'flow_type')]
     original, = client.get('/api/v1/budgets?month=2026-11').json['data']
     assert original['amount'] == -300
+    delete_path = '/recurring-items/' + template['recurring_id']
+    assert send(delete_path, {'expected_version': 1}, 'DELETE').status_code == 409
+    assert send(delete_path, {'expected_version': 2}, 'DELETE').status_code == 200
+    assert client.get('/api/v1/budgets?month=2026-12').json['data'] == [row]
+    settings = client.get('/api/v1/backup').json['tables']['settings']
+    assert not any(entry['key'].endswith(template['recurring_id']) for entry in settings)
+    assert send('/budgets/2026-11/save-template', {}).json['data'] == {'created': 1}
 
 
 def test_dividend_batch_accepts_selected_account_symbol(send, client):

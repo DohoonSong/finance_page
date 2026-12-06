@@ -391,8 +391,9 @@ def write_record(repo, rid, table, payload, method='POST', identifier=None, expe
             operations = [operation(table, row_for(raw, table, identifier), {})]
             if table == 'budget_items' and category_row is not None:
                 operations.append(operation('settings', category_row, {}))
-            if table in CATEGORY_TABLES:
-                keys = {category_key(table, identifier)}
+            if table in (*CATEGORY_TABLES, 'recurring_items'):
+                keys = ({BUDGET_CATEGORY_PREFIX + identifier, RECURRING_SOURCE_PREFIX + identifier}
+                        if table == 'recurring_items' else {category_key(table, identifier)})
                 if table == 'dividends':
                     keys.add(DIVIDEND_GROUP_PREFIX + identifier)
                 operations.extend(operation('settings', index, {})

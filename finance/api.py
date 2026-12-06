@@ -13,7 +13,7 @@ from .auth import login_required
 from .deployment import deployment_config
 from .expense_events import selected_events, set_event
 from .schema import AppError
-from .services import (CATEGORY_TABLES, DIVIDEND_GROUPS, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, copy_budget, create_dividend_batch, date_value, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
+from .services import (CATEGORY_TABLES, DIVIDEND_GROUPS, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, copy_budget, create_dividend_batch, date_value, deposit_assets, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
 from .store import GoogleSheets, operation
 
 bp = Blueprint('api', __name__, url_prefix='/api/v1')
@@ -140,7 +140,7 @@ def assets():
     cutoff = date_value(request.args.get('date', datetime.now(ZoneInfo('Asia/Seoul')).date().isoformat()))
     data = repository().read()
     return ok({**assets_summary(data, cutoff), 'lease_budget': lease_budget(data, cutoff[:7]),
-               'balance_groups': asset_balance_groups(data, cutoff)})
+               'balance_groups': asset_balance_groups(data, cutoff), 'deposit_assets': deposit_assets(data)})
 
 
 def investment_filters(*, allow_portfolio_groups=False):

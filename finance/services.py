@@ -226,11 +226,29 @@ def assets_summary(data, cutoff):
     return {'date': cutoff, 'by_currency': dict(groups), 'details': details}
 
 
+DEPOSIT_NAMES = ('주택청약저축', '신한운동화적금')
+
+
+def deposit_assets(data):
+    accounts = {row['account_id']: row for row in data['accounts']}
+    records = []
+    for item in data['asset_items']:
+        account = accounts[item['account_id']]
+        if account['type'] in ('brokerage', 'retirement'):
+            continue
+        name = str(item['name'])
+        label = re.sub(r'\s+', '', f"{account['institution']}{name} {account['name']}")
+        known = next((full for full, short in zip(DEPOSIT_NAMES, ('주택청약', '신한운동화')) if short in label), None)
+        if item['category'] == 'deposit' or known:
+            records.append({'asset_id': item['asset_id'], 'name': name,
+                            'group_name': known or name, 'currency': account['currency'], 'active': active(item)})
+    return records
+
+
 def asset_balance_groups(data, cutoff):
     accounts = {row['account_id']: row for row in data['accounts']}
-    items = {row['asset_id']: row for row in data['asset_items']}
+    items = {row['asset_id']: row for row in deposit_assets(data)}
     investment_names = ('토스증권', 'ISA', '연금저축')
-    deposit_names = ('주택청약저축', '신한운동화적금')
     investment, deposits = defaultdict(int), defaultdict(int)
 
     for row in latest(data['holdings'], ('account_id', 'symbol'), cutoff):
@@ -245,23 +263,20 @@ def asset_balance_groups(data, cutoff):
         investment[name, row['currency']] += int(row['cost_basis'])
 
     for row in latest(data['asset_snapshots'], ('asset_id',), cutoff):
-        item = items[row['asset_id']]
-        account = accounts[item['account_id']]
-        if account['type'] in ('brokerage', 'retirement'):
-            continue
-        name = str(item['name'])
-        labels = re.sub(r'\s+', '', f"{account['institution']}{name} {account['name']}")
-        known_name = next((label for label in deposit_names if label in labels), None)
-        if item['category'] == 'deposit' or known_name:
-            deposits[known_name or name, account['currency']] += int(row['amount'])
+        item = items.get(row['asset_id'])
+        if item:
+            deposits[item['group_name'], item['currency']] += int(row['amount'])
 
     result = []
-    for kind, names, balances in (('투자 원금', investment_names, investment), ('예적금 잔액', deposit_names, deposits)):
-        for name in (*names, *sorted({name for name, _ in balances} - set(names))):
-            currencies = sorted(currency for label, currency in balances if label == name)
+    for kind, names, balances in (('투자 원금', investment_names, investment), ('예적금 잔액', DEPOSIT_NAMES, deposits)):
+        keys = set(balances)
+        if kind == '예적금 잔액':
+            keys.update((item['group_name'], item['currency']) for item in items.values() if item['active'])
+        for name in (*names, *sorted({name for name, _ in keys} - set(names))):
+            currencies = sorted(currency for label, currency in keys if label == name)
             if currencies:
                 result.extend({'kind': kind, 'name': name, 'currency': currency,
-                               'amount': balances[name, currency]} for currency in currencies)
+                               'amount': balances.get((name, currency))} for currency in currencies)
             else:
                 result.append({'kind': kind, 'name': name, 'currency': '', 'amount': None})
     return result

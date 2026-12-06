@@ -155,12 +155,12 @@ function tableCell(row, field, resource) {
   ${row.event_expense?'checked':''} ${writable && !pendingExpenseEvents.has(row.source_id)?'':'disabled'}></td>`;
  return `<td>${esc(display(row,field))}</td>`;
 }
-const deletableInvestments = new Set(['holdings','dividends','realized-gains']);
+const deletableRecords = new Set(['holdings','dividends','realized-gains','asset-snapshots','liabilities','liability-snapshots']);
 function recordDeleteButton(resource,row) {
  const disabled=writable?'':'disabled';
  if (resource==='budgets') return `<button data-delete="${esc(row.budget_id)}" ${disabled}>삭제</button>`;
- if (!deletableInvestments.has(resource)) return '';
- return `<button type="button" data-delete-investment="${resource}" data-id="${esc(row[idKeys[resource]])}"
+ if (!deletableRecords.has(resource)) return '';
+ return `<button type="button" data-delete-record="${resource}" data-id="${esc(row[idKeys[resource]])}"
   ${disabled}>삭제</button>`;
 }
 function table(rows, fields, resource) {
@@ -711,11 +711,11 @@ async function render(focusFilter=null) {
    if (sequence!==loadSequence) return;
    actualView={...result,...budget};
   } else if(page==='assets') {
-   const [accounts, items, loans, snaps, summary]=await Promise.all([getCollection('accounts'),getCollection('asset-items'),getCollection('liabilities'),getCollection('asset-snapshots'),api('/assets?date='+month+'-'+new Date(Number(year),Number(month.slice(5)),0).getDate())]);
+   const [accounts, items, loans, snaps, loanSnaps, summary]=await Promise.all([getCollection('accounts'),getCollection('asset-items'),getCollection('liabilities'),getCollection('asset-snapshots'),getCollection('liability-snapshots'),api('/assets?date='+month+'-'+new Date(Number(year),Number(month.slice(5)),0).getDate())]);
    const k=summary.by_currency.KRW;
    html=`<div class="cards asset-cards">${card('일반 자산 + 투자',money(k.assets_total),'선택 월말 기준 · KRW',true)}${card('등록 자산',items.length+'개','투자 계좌는 보유종목으로 관리')}</div>`;
    const assetEdit=items.length?`<label>자산 항목 수정 <select id="asset-to-edit">${selectOptions(items.map(item=>[item.asset_id,item.name]),items.length===1?items[0].asset_id:'','수정할 자산 선택')}</select></label>
-    <button data-action="edit-asset-item" ${writable?'':'disabled'}>수정</button>`:'';
+    <button data-action="edit-asset-item" ${writable?'':'disabled'}>수정</button><button type="button" data-action="delete-asset-item" ${writable?'':'disabled'}>자산 항목 삭제</button>`:'';
    const balanceRows=(summary.balance_groups || []).map(row=>({...row,deposit_actions:
     row.kind==='예적금 잔액'?(summary.deposit_assets || []).filter(item=>item.active && item.group_name===row.name
      && (!row.currency || item.currency===row.currency)):[]}));
@@ -727,8 +727,9 @@ async function render(focusFilter=null) {
    html+=panel('자산 잔액 기록',balances+history,addAccount+addDeposit+button('asset-items')+button('asset-snapshots')+assetEdit,
     '선택 월말 기준. 투자 원금은 최신 보유종목의 취득 원가 합계입니다.');
    const lease=table([summary.lease_budget],['lease_loan','lease_repayment','lease_total']);
+   const loanRecords=loanSnaps.length?`<details><summary>개별 대출 잔액 기록</summary>${table(loanSnaps,['date','loan_id','balance'],'liability-snapshots')}</details>`:'';
    const loanPanel=panel('대출',table(loans,['name','original_principal','annual_rate','maturity_date'],'liabilities')
-    +`<h3 class="lease-budget-heading">전세 계산 잔액</h3>${lease}`,button('liabilities'),
+    +loanRecords+`<h3 class="lease-budget-heading">전세 계산 잔액</h3>${lease}`,button('liabilities'),
     '선택 월 예산의 전세대출에서 전세 상환금을 뺍니다. 연이율은 % 단위로 입력하세요.');
    html+=`<details class="loan-disclosure"><summary>대출 보기</summary>${loanPanel}</details>`;
   } else if(page==='investments') {
@@ -1208,15 +1209,24 @@ workspace.addEventListener('click',async e=>{
    await openEditor('asset-items',picker.value);
   }
   else if(el.dataset.edit) await openEditor(el.dataset.edit,el.dataset.id);
-  else if(el.dataset.deleteInvestment){
+  else if(el.dataset.deleteRecord || el.dataset.action==='delete-asset-item'){
    if (workspace.hasAttribute('aria-busy')) return;
-   const resource=el.dataset.deleteInvestment;
-   const row=collections[resource].find(entry=>entry[idKeys[resource]]===el.dataset.id);
+   const resource=el.dataset.deleteRecord || 'asset-items';
+   const picker=resource==='asset-items'?$('#asset-to-edit'):null;
+   const id=picker?picker.value:el.dataset.id;
+   if (picker && !id) {
+    picker.focus();
+    message('삭제할 자산 항목을 먼저 선택하세요.',true);
+    return;
+   }
+   const row=collections[resource].find(entry=>entry[idKeys[resource]]===id);
    if (!row) return;
-   const name=row.name || row.symbol || accountById(row.account_id)?.name || '';
+   const name=row.name || row.symbol || (row.asset_id && display(row,'asset_id'))
+    || (row.loan_id && display(row,'loan_id')) || accountById(row.account_id)?.name;
    const date=row.date || row.payment_date || row.trade_date;
-   if (!confirm(`${date} ${name} ${titles[resource]} 기록을 삭제할까요?`)) return;
-   await api('/'+resource+'/'+el.dataset.id,'DELETE',{expected_version:Number(row.version)});
+   const target=[date,name,titles[resource]].filter(Boolean).join(' ');
+   if (!confirm(`${target} 기록을 삭제할까요?`)) return;
+   await api('/'+resource+'/'+id,'DELETE',{expected_version:Number(row.version)});
    message('삭제했습니다.');
    await render();
   }

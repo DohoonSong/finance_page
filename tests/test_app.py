@@ -574,3 +574,23 @@ def test_delete_investment_records_clears_metadata_and_respects_version(send, cl
         assert client.get(f'/api/v1/{resource}?year=2026').json['data'] == []
     data = client.get('/api/v1/backup').json['tables']
     assert data['settings'] == []
+
+
+def test_asset_and_loan_deletion_requires_removing_balances_first(send, client):
+    bank = account(send)
+    asset = add(send, 'asset-items', account_id=bank['account_id'], category='deposit', name='예금')
+    loan = add(send, 'liabilities', name='대출', original_principal=500, annual_rate=0.03,
+               start_date='2026-11-01', maturity_date='2027-11-01')
+    for resource, identifier, snapshots, foreign_key, amount in (
+        ('asset-items', asset['asset_id'], 'asset-snapshots', 'asset_id', {'amount': 50}),
+        ('liabilities', loan['loan_id'], 'liability-snapshots', 'loan_id', {'balance': 300}),
+    ):
+        snapshot = add(send, snapshots, date='2026-11-30', **{foreign_key: identifier}, **amount)
+        payload = {'expected_version': 1}
+        parent = f'/{resource}/{identifier}'
+        blocked = send(parent, payload, 'DELETE')
+        assert blocked.status_code == 409
+        assert blocked.json['error']['code'] == 'dependent_snapshots'
+        assert send(f"/{snapshots}/{snapshot['snapshot_id']}", payload, 'DELETE').status_code == 200
+        assert send(parent, payload, 'DELETE').status_code == 200
+        assert client.get(f'/api/v1/{resource}').json['data'] == []

@@ -21,15 +21,15 @@
 |---|---|---|
 | `/dashboard?month=YYYY-MM` | GET | 월말 자산, 예산, 투자, 마감 추이 |
 | `/accounts`, `/accounts/{id}` | GET, POST / PATCH | 계좌 |
-| `/asset-items`, `/asset-items/{id}` | GET, POST / PATCH | 일반 자산 기준정보 |
+| `/asset-items`, `/asset-items/{id}` | GET, POST / PATCH, DELETE | 일반 자산 기준정보 |
 | `/budgets?month=YYYY-MM`, `/budgets/{id}` | GET, POST / PATCH, DELETE | 월별 예산 |
 | `/budget-summary?month=YYYY-MM` | GET | 5가지 흐름별 합계. 선택 파라미터 `category`로 예산 분류 필터 |
 | `/budgets/{month}/copy` | POST | `source_month`, `expected_version: 0`. 비어 있는 월만 가능 |
 | `/recurring-items`, `/recurring-items/{id}` | GET, POST / PATCH | 반복 템플릿 |
 | `/assets?date=YYYY-MM-DD` | GET | 통화별 자산·부채·순자산과 근거 |
-| `/asset-snapshots`, `/asset-snapshots/{id}` | GET, POST / PATCH | 자산 스냅샷 |
-| `/liabilities`, `/liabilities/{id}` | GET, POST / PATCH | KRW 대출 |
-| `/liability-snapshots`, `/liability-snapshots/{id}` | GET, POST / PATCH | 대출 잔액 |
+| `/asset-snapshots`, `/asset-snapshots/{id}` | GET, POST / PATCH, DELETE | 자산 스냅샷 |
+| `/liabilities`, `/liabilities/{id}` | GET, POST / PATCH, DELETE | KRW 대출 |
+| `/liability-snapshots`, `/liability-snapshots/{id}` | GET, POST / PATCH, DELETE | 대출 잔액 |
 | `/holdings?account_id=...`, `/holdings/{id}` | GET, POST / PATCH, DELETE | 보유종목 스냅샷 |
 | `/portfolio-summary` | GET | 계좌별 최신 보유종목과 누적 투자 손익. 선택 파라미터 `account_id`, `investment_category` |
 | `/dividends?year=YYYY`, `/dividends/{id}` | GET, POST / PATCH, DELETE | 배당 원장 |

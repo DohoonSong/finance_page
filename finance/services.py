@@ -382,6 +382,12 @@ def write_record(repo, rid, table, payload, method='POST', identifier=None, expe
                 None,
             )
         if method == 'DELETE':
+            dependent = {'asset_items': ('asset_snapshots', 'asset_id'),
+                         'liabilities': ('liability_snapshots', 'loan_id')}.get(table)
+            if dependent:
+                snapshots, key = dependent
+                if any(row[key] == identifier for row in data[snapshots]):
+                    raise AppError('연결된 잔액 기록을 먼저 삭제하세요.', 409, 'dependent_snapshots')
             operations = [operation(table, row_for(raw, table, identifier), {})]
             if table == 'budget_items' and category_row is not None:
                 operations.append(operation('settings', category_row, {}))

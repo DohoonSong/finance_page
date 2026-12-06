@@ -594,3 +594,21 @@ def test_asset_and_loan_deletion_requires_removing_balances_first(send, client):
         assert send(f"/{snapshots}/{snapshot['snapshot_id']}", payload, 'DELETE').status_code == 200
         assert send(parent, payload, 'DELETE').status_code == 200
         assert client.get(f'/api/v1/{resource}').json['data'] == []
+
+
+def test_month_closing_saves_lease_budget_against_recorded_loans(send, client):
+    for name, balance in [('전세 대출', 1000), ('학자금', 200)]:
+        loan = add(send, 'liabilities', name=name, original_principal=balance,
+                   annual_rate=0.03, start_date='2026-10-01', maturity_date='2027-10-01')
+        add(send, 'liability-snapshots', date='2026-10-31', loan_id=loan['loan_id'], balance=balance)
+    for item, amount in [('전세대출', 1000), ('전세 상환금', -100)]:
+        add(send, 'budgets', month='2026-10', category='주거비', item=item,
+            amount=amount, flow_type='debt_principal')
+    preview = send('/closings/2026-10/preview', {}).json['data']
+    assert preview['summary']['liabilities_total'] == 1200
+    assert preview['closing_loans'] == 1100
+    assert send('/closings/2026-10/finalize', {
+        'expected_version': 0, 'data_hash': preview['data_hash'],
+    }).status_code == 200
+    row, = client.get('/api/v1/closings').json['data']
+    assert (row['assets_total'], row['closing_loans'], row['liabilities_total']) == (0, 1100, 1200)

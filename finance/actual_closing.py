@@ -6,7 +6,8 @@ from uuid import uuid4
 from .actuals import monthly_actuals
 from .expense_events import selected_events
 from .schema import AppError
-from .services import budget_rows, close_preview, month_end, now
+from .services import (assets_summary, budget_rows, close_preview, closing_balance_rows,
+                       closing_loan_detail, closing_loan_total, month_end, now)
 from .store import operation, row_for
 
 SNAPSHOT_TYPE = 'actual_comparison'
@@ -50,9 +51,12 @@ def current_closing(data, month):
 def actual_preview(data, book, month):
     snapshot = comparison_snapshot(data, book, month)
     revision = current_closing(data, month)
-    digest = hashlib.sha256(json.dumps(snapshot, sort_keys=True).encode()).hexdigest()
+    assets = assets_summary(data, month_end(month))
+    loans = closing_loan_total(data, month, assets)
+    digest = hashlib.sha256(json.dumps([snapshot, assets['by_currency'], loans], sort_keys=True).encode()).hexdigest()
     return {'month': month, 'revision': int(revision['revision']) if revision else 0,
-            'snapshot': snapshot, 'data_hash': digest}
+            'snapshot': snapshot, 'assets_total': assets['by_currency']['KRW']['assets_total'],
+            'closing_loans': loans, 'data_hash': digest}
 
 
 def save_actual_closing(repo, rid, month, payload, *, memo_only=False):
@@ -73,12 +77,14 @@ def save_actual_closing(repo, rid, month, payload, *, memo_only=False):
                 raise AppError('예산 대비 지출을 먼저 마감해 주세요.', 409)
             digest = current['data_hash']
             closing = current.copy()
+            loans = closing_balance_rows([current], data['closing_details'])[0]['closing_loans']
         else:
             preview = actual_preview(data, repo.backend.book, month)
             if payload.get('data_hash') != preview['data_hash']:
                 raise AppError('미리보기 이후 데이터가 바뀌었습니다. 미리보기를 갱신하세요.', 409)
             snapshot, digest = preview['snapshot'], preview['data_hash']
             closing = close_preview(data, month)['summary']
+            loans = preview['closing_loans']
         reuse_open = current and current['status'] == 'open'
         identifier = current['closing_id'] if reuse_open else str(uuid4())
         revision = version if reuse_open else version + 1
@@ -92,6 +98,8 @@ def save_actual_closing(repo, rid, month, payload, *, memo_only=False):
             'item_id': str(index), 'amount': 0, 'as_of_date': month_end(month),
             'source_ref': encoded[start:start + CHUNK_SIZE],
         }) for index, start in enumerate(range(0, len(encoded), CHUNK_SIZE))]
-        return [[*chunks, operation('monthly_closings', row, closing)]], closing
+        loan = operation('closing_details', len(raw['closing_details']) + len(chunks) + 1,
+                         {'closing_id': identifier, 'revision': revision, **closing_loan_detail(month, loans)})
+        return [[*chunks, loan, operation('monthly_closings', row, closing)]], closing
 
     return repo.mutate(rid, ['actual_closing', month, memo_only, payload], plan)

@@ -39,10 +39,10 @@ function shiftRate(value, places) {
  return Number(digits+'e'+(Number(exponent)+places));
 }
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const labels = {kind:'구분',name:'이름',type:'유형',institution:'금융기관',currency:'통화',active:'사용 여부',category:'분류',category_2:'2차 분류',category_3:'3차 분류',portfolio_group:'포트폴리오 묶음',holding_name:'실제 종목명',investment_category:'투자 분류',item:'항목',month:'월',amount:'금액',income_share:'수입 대비',budget_amount:'예산',actual_amount:'실제 소비',budget_remaining:'남은 예산',budget_ratio:'소진율',transaction_count:'건수',flow_type:'흐름',note:'메모',day:'매월 일자',start_month:'시작월',end_month:'종료월',date:'기준일',subcategory:'하위 분류',payment_method:'결제 수단',account_id:'계좌',asset_id:'자산',loan_id:'대출',original_principal:'최초 원금',annual_rate:'연이율 (%)',lease_loan:'전세대출',lease_repayment:'전세 상환금',lease_total:'계산 잔액',dividend_group:'배당 구분',start_date:'시작일',maturity_date:'만기일',balance:'잔액',symbol:'종목 코드',cost_basis:'취득 원가',market_value:'평가액',payment_date:'배당 지급일',gross_amount:'총배당',toss_gross_amount:'토스증권',isa_gross_amount:'ISA',tax_amount:'세금',net_amount:'순배당',trade_date:'매도일',profit:'실현 손익',version:'버전',status:'상태',revision:'리비전',net_worth:'순자산',closed_at:'마감 시각',cost:'취득 원가',unrealized_profit:'평가 손익',dividend_total:'순배당 누계',realized_profit:'실현 손익',total_profit:'총손익',simple_return_pct:'단순 수익률 (%)',value:'값',key:'설정',description:'설명',source_ref:'원본',assets_total:'자산',liabilities_total:'부채',budget_balance:'예산 잔액',portfolio_profit:'투자 손익',display_name:'표시 이름'};
+const labels = {kind:'구분',name:'이름',type:'유형',institution:'금융기관',currency:'통화',active:'사용 여부',category:'분류',category_2:'2차 분류',category_3:'3차 분류',portfolio_group:'포트폴리오 묶음',holding_name:'실제 종목명',investment_category:'투자 분류',item:'항목',month:'월',amount:'금액',income_share:'수입 대비',budget_amount:'예산',actual_amount:'실제 소비',budget_remaining:'남은 예산',budget_ratio:'소진율',transaction_count:'건수',flow_type:'흐름',note:'메모',day:'매월 일자',start_month:'시작월',end_month:'종료월',date:'기준일',subcategory:'하위 분류',payment_method:'결제 수단',account_id:'계좌',asset_id:'자산',loan_id:'대출',original_principal:'최초 원금',annual_rate:'연이율 (%)',lease_loan:'전세대출',lease_repayment:'전세 상환금',lease_total:'계산 잔액',dividend_group:'배당 구분',start_date:'시작일',maturity_date:'만기일',balance:'잔액',symbol:'종목 코드',cost_basis:'취득 원가',market_value:'평가액',payment_date:'배당 지급일',gross_amount:'총배당',toss_gross_amount:'토스증권',isa_gross_amount:'ISA',tax_amount:'세금',net_amount:'순배당',trade_date:'매도일',profit:'실현 손익',version:'버전',status:'상태',revision:'리비전',net_worth:'순자산',closed_at:'마감 시각',cost:'취득 원가',unrealized_profit:'평가 손익',dividend_total:'순배당 누계',realized_profit:'실현 손익',total_profit:'총손익',simple_return_pct:'단순 수익률 (%)',value:'값',key:'설정',description:'설명',source_ref:'원본',assets_total:'자산잔액 + 투자',closing_loans:'대출',liabilities_total:'부채',budget_balance:'예산 잔액',portfolio_profit:'투자 손익',display_name:'표시 이름'};
 const words = {income:'수입',expense:'소비',investment:'투자 배분',transfer:'계좌 이체',debt_principal:'원금 상환',bank:'은행',cash:'현금',brokerage:'증권',retirement:'퇴직연금',other:'기타',deposit:'예금',property:'부동산',open:'진행 중',preparing:'마감 중',closed:'마감',true:'사용',false:'미사용'};
 const numeric = new Set(['amount','day','original_principal','annual_rate','balance','cost_basis','market_value','gross_amount','tax_amount','net_amount','profit']);
-const moneyKeys = new Set(['amount','budget_amount','actual_amount','budget_remaining','original_principal','balance','cost_basis','market_value','gross_amount','toss_gross_amount','isa_gross_amount','tax_amount','net_amount','profit','net_worth','assets_total','liabilities_total','unrealized_profit','dividend_total','realized_profit','total_profit','budget_balance','portfolio_profit']);
+const moneyKeys = new Set(['amount','budget_amount','actual_amount','budget_remaining','original_principal','balance','cost_basis','market_value','gross_amount','toss_gross_amount','isa_gross_amount','tax_amount','net_amount','profit','net_worth','assets_total','liabilities_total','closing_loans','unrealized_profit','dividend_total','realized_profit','total_profit','budget_balance','portfolio_profit']);
 const schemas = {
  'accounts':['name','type','institution','currency','active'],
  'asset-items':['account_id','category','name','active'],
@@ -768,10 +768,17 @@ async function render(focusFilter=null) {
     '토스증권·ISA 열은 실제 연결된 계좌 기준으로 집계합니다.');
    html+=panel('배당 내역',detailFilters+dividendAccountSections(dividendVisible),button('dividends'));
   } else if(page==='history') {
-   const [rows, history, details]=await Promise.all([api('/closings'),api('/net-worth/history'),api('/closings/'+month)]);
+   const [rows, details]=await Promise.all([api('/closings'),api('/closings/'+month)]);
    collections.closings=rows;
    html=actualsEnabled || Object.keys(details.snapshots).length?actualClosingHistory(month,details):panel('월마감',`<p class="section-note">${esc(month)}월의 잔액과 예산을 검토하고 확정합니다. 마감한 기간은 잠기며 재개할 때 새 리비전을 생성합니다.</p><div id="close-preview"></div>`,`<button data-action="preview" ${writable?'':'disabled'}>마감 미리보기</button><button data-action="reopen" ${writable?'':'disabled'}>선택 월 재개</button>`);
-   html+=panel('순자산 추이',chart(history))+panel('리비전 이력',table(rows,['month','revision','status','net_worth','budget_balance','closed_at']));
+   const latest=new Map();
+   for (const row of rows) {
+    if (!latest.has(row.month) || Number(row.revision)>Number(latest.get(row.month).revision)) latest.set(row.month,row);
+   }
+   const monthly=[...latest.values()].filter(row=>row.status==='closed').sort((a,b)=>b.month.localeCompare(a.month));
+   html+=panel('월별 자산·대출',table(monthly,['month','assets_total','closing_loans']),'',
+    'KRW 기준. 전세 예산을 반영해 마감한 달은 전세상환금을 대출 잔액에 반영합니다.')
+    +panel('리비전 이력',table(rows,['month','revision','status','assets_total','closing_loans','budget_balance','closed_at']));
   } else if(page==='settings') {
    const s=await api('/settings');
    settings=s;
@@ -1284,7 +1291,7 @@ workspace.addEventListener('click',async e=>{
    const result=await api('/closings/'+month+'/actual-preview','POST',{});
    if (month!==monthInput.value) return;
    closingPreview=result;
-   $('#close-preview').innerHTML=closingComparison(result.snapshot)
+   $('#close-preview').innerHTML=table([result],['assets_total','closing_loans'])+closingComparison(result.snapshot)
     +'<button class="primary" data-action="finalize-actual-closing">검토한 내용으로 마감 확정</button>';
   }
   else if(el.dataset.action==='finalize-actual-closing' && closingPreview?.month===monthInput.value){
@@ -1298,7 +1305,7 @@ workspace.addEventListener('click',async e=>{
    message('메모를 새 리비전으로 저장했습니다.');
    await render();
   }
-  else if(el.dataset.action==='preview'){closingPreview=await api('/closings/'+monthInput.value+'/preview','POST',{expected_version:0});$('#close-preview').innerHTML=table([closingPreview.summary],['assets_total','liabilities_total','net_worth','budget_balance','portfolio_profit'])+closingPreview.blockers.map(s=>`<p class="error">${esc(s)}</p>`).join('')+`<p class="caption">상세 내역 ${closingPreview.details.length}개 · 리비전 ${closingPreview.revision}</p><button class="primary" data-action="finalize" ${closingPreview.can_finalize?'':'disabled'}>검토한 내용으로 마감 확정</button>`;}
+  else if(el.dataset.action==='preview'){closingPreview=await api('/closings/'+monthInput.value+'/preview','POST',{expected_version:0});$('#close-preview').innerHTML=table([{...closingPreview.summary,closing_loans:closingPreview.closing_loans}],['assets_total','closing_loans','budget_balance','portfolio_profit'])+closingPreview.blockers.map(s=>`<p class="error">${esc(s)}</p>`).join('')+`<p class="caption">상세 내역 ${closingPreview.details.length}개 · 리비전 ${closingPreview.revision}</p><button class="primary" data-action="finalize" ${closingPreview.can_finalize?'':'disabled'}>검토한 내용으로 마감 확정</button>`;}
   else if(el.dataset.action==='finalize'&&closingPreview){await api('/closings/'+closingPreview.month+'/finalize','POST',{expected_version:closingPreview.revision,data_hash:closingPreview.data_hash});message('월마감을 완료했습니다.');await render();}
   else if(el.dataset.action==='reopen'){const rows=collections.closings.filter(r=>r.month===monthInput.value).sort((a,b)=>b.revision-a.revision);if(!rows.length)throw new Error('재개할 마감이 없습니다.');if(confirm('기존 마감은 보존하고 새 리비전으로 재개할까요?')){await api('/closings/'+monthInput.value+'/reopen','POST',{expected_version:Number(rows[0].revision)});message('새 리비전으로 재개했습니다.');await render();}}
  } catch(err){message(err.message,true);} finally{el.disabled=false;}

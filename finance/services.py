@@ -673,6 +673,32 @@ def copy_budget(repo, rid, target, source, expected_version):
     return repo.mutate(rid, ['copy', target, source, expected_version], plan)
 
 
+CLOSING_LOAN_TOTAL = 'closing_loan_total'
+
+
+def closing_loan_total(data, month, assets):
+    lease = lease_budget(data, month)
+    recorded = assets['by_currency']['KRW']['liabilities_total']
+    lease_ids = {row['loan_id'] for row in data['liabilities'] if '전세' in row['name']}
+    recorded_lease = sum(int(row['amount']) for row in assets['details']
+                         if row['item_type'] == 'liability' and row['item_id'] in lease_ids)
+    if lease['lease_total'] is not None:
+        return recorded - recorded_lease + lease['lease_total']
+    if recorded_lease and lease['lease_repayment'] is not None:
+        return recorded - min(recorded_lease, lease['lease_repayment'])
+    return recorded
+
+
+def closing_balance_rows(rows, details):
+    loans = {row['closing_id']: row['amount'] for row in details if row['item_type'] == CLOSING_LOAN_TOTAL}
+    return [{**row, 'closing_loans': loans.get(row['closing_id'], row['liabilities_total'])} for row in rows]
+
+
+def closing_loan_detail(month, amount):
+    return {'item_type': CLOSING_LOAN_TOTAL, 'item_id': month,
+            'amount': amount, 'as_of_date': month_end(month), 'source_ref': 'lease_budget'}
+
+
 def close_preview(data, month):
     cutoff = month_end(month)
     assets = assets_summary(data, cutoff)
@@ -695,9 +721,10 @@ def close_preview(data, month):
             if r[field] <= cutoff:
                 details.append({'item_type': table, 'item_id': r[SCHEMA[table][0]], 'amount': r[amount], 'as_of_date': r[field], 'source_ref': table + '/' + r[SCHEMA[table][0]]})
     summary = {**assets['by_currency']['KRW'], 'budget_balance': budget['budget_balance'], 'portfolio_profit': sum(p['total_profit'] for p in portfolio if p['currency'] == 'KRW')}
-    digest = hashlib.sha256(json.dumps({'summary': summary, 'details': details, 'portfolio': portfolio}, sort_keys=True).encode()).hexdigest()
+    loans = closing_loan_total(data, month, assets)
+    digest = hashlib.sha256(json.dumps({'summary': summary, 'details': details, 'portfolio': portfolio, 'closing_loans': loans}, sort_keys=True).encode()).hexdigest()
     revisions = [int(r['revision']) for r in data['monthly_closings'] if r['month'] == month]
-    return {'month': month, 'revision': max(revisions, default=0), 'summary': summary, 'details': details, 'data_hash': digest, 'blockers': blockers, 'can_finalize': not blockers}
+    return {'month': month, 'revision': max(revisions, default=0), 'summary': summary, 'details': details, 'closing_loans': loans, 'data_hash': digest, 'blockers': blockers, 'can_finalize': not blockers}
 
 
 def finalize(repo, rid, month, payload):
@@ -717,7 +744,7 @@ def finalize(repo, rid, month, payload):
         revision = int(current['revision']) if current else 1
         closing = {'closing_id': cid, 'month': month, 'status': 'preparing', 'revision': revision, **preview['summary'], 'data_hash': preview['data_hash'], 'closed_at': '', 'created_at': current['created_at'] if current else now()}
         row = row_for(raw, 'monthly_closings', cid) if current else len(raw['monthly_closings']) + 1
-        details = [operation('closing_details', len(raw['closing_details']) + i + 1, {'closing_id': cid, 'revision': revision, **d}) for i, d in enumerate(preview['details'])]
+        details = [operation('closing_details', len(raw['closing_details']) + i + 1, {'closing_id': cid, 'revision': revision, **d}) for i, d in enumerate([*preview['details'], closing_loan_detail(month, preview['closing_loans'])])]
         closed = {**closing, 'status': 'closed', 'closed_at': now()}
         return [[operation('monthly_closings', row, {**closing, 'status': 'open'})], [operation('monthly_closings', row, closing)], details, [operation('monthly_closings', row, closed)]], closed
     return repo.mutate(rid, ['finalize', month, payload], plan)

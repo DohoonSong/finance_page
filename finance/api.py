@@ -80,7 +80,7 @@ def records(resource, identifier=None):
             rows = sorted((r for r in rows if r['payment_date'][:4] == year),
                           key=lambda row: row['payment_date'], reverse=True)
         return ok(rows)
-    if request.method == 'DELETE' and resource != 'budgets':
+    if request.method == 'DELETE' and table not in ('budget_items', *CATEGORY_TABLES):
         raise AppError('이 항목은 삭제할 수 없습니다.', 405)
     value = body()
     version = value.pop('expected_version', None)

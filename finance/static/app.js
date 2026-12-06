@@ -155,9 +155,17 @@ function tableCell(row, field, resource) {
   ${row.event_expense?'checked':''} ${writable && !pendingExpenseEvents.has(row.source_id)?'':'disabled'}></td>`;
  return `<td>${esc(display(row,field))}</td>`;
 }
+const deletableInvestments = new Set(['holdings','dividends','realized-gains']);
+function recordDeleteButton(resource,row) {
+ const disabled=writable?'':'disabled';
+ if (resource==='budgets') return `<button data-delete="${esc(row.budget_id)}" ${disabled}>삭제</button>`;
+ if (!deletableInvestments.has(resource)) return '';
+ return `<button type="button" data-delete-investment="${resource}" data-id="${esc(row[idKeys[resource]])}"
+  ${disabled}>삭제</button>`;
+}
 function table(rows, fields, resource) {
  if (!rows.length) return empty();
- return `<div class="table-wrap"><table><thead><tr>${fields.map(f=>`<th scope="col">${esc(resource==='dividends' && f==='symbol'?'종목명':f==='event_expense'?'이벤트 지출':f==='deposit_actions'?'관리':labels[f] || f)}</th>`).join('')}${resource?'<th scope="col">관리</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr>${fields.map(f=>tableCell(r,f,resource)).join('')}${resource?`<td><button data-edit="${resource}" data-id="${esc(r[idKeys[resource]])}" ${writable?'':'disabled'}>수정</button>${resource==='budgets'?`<button data-delete="${esc(r.budget_id)}" ${writable?'':'disabled'}>삭제</button>`:''}</td>`:''}</tr>`).join('')}</tbody></table></div>`;
+ return `<div class="table-wrap"><table><thead><tr>${fields.map(f=>`<th scope="col">${esc(resource==='dividends' && f==='symbol'?'종목명':f==='event_expense'?'이벤트 지출':f==='deposit_actions'?'관리':labels[f] || f)}</th>`).join('')}${resource?'<th scope="col">관리</th>':''}</tr></thead><tbody>${rows.map(r=>`<tr>${fields.map(f=>tableCell(r,f,resource)).join('')}${resource?`<td><button data-edit="${resource}" data-id="${esc(r[idKeys[resource]])}" ${writable?'':'disabled'}>수정</button>${recordDeleteButton(resource,r)}</td>`:''}</tr>`).join('')}</tbody></table></div>`;
 }
 function chart(rows) {
  if (!rows.length) return empty('월마감을 완료하면 순자산 추이가 여기에 표시됩니다.');
@@ -713,7 +721,10 @@ async function render(focusFilter=null) {
      && (!row.currency || item.currency===row.currency)):[]}));
    const balances=table(balanceRows,['kind','name','currency','amount','deposit_actions']);
    const history=`<details class="asset-records"><summary>개별 자산 기록</summary>${table(snaps,['date','asset_id','amount','note'],'asset-snapshots')}</details>`;
-   html+=panel('자산 잔액 기록',balances+history,button('asset-items')+button('asset-snapshots')+assetEdit,
+   const addDeposit=`<button type="button" data-action="add-deposit" ${writable?'':'disabled'}>+ 예적금 추가</button>`;
+   const addAccount=accounts.some(account=>!investmentAccount(account) && [true,'TRUE','true',1].includes(account.active))
+    ?'':button('accounts');
+   html+=panel('자산 잔액 기록',balances+history,addAccount+addDeposit+button('asset-items')+button('asset-snapshots')+assetEdit,
     '선택 월말 기준. 투자 원금은 최신 보유종목의 취득 원가 합계입니다.');
    const lease=table([summary.lease_budget],['lease_loan','lease_repayment','lease_total']);
    const loanPanel=panel('대출',table(loans,['name','original_principal','annual_rate','maturity_date'],'liabilities')
@@ -986,7 +997,7 @@ async function openEditor(resource, id, flowType, parent=null) {
   if(detailBudget && key==='item') return '';
   if((flowType==='income' || record?.flow_type==='income') && ['category_2','category_3'].includes(key)) return '';
   let value=record?.[key] ?? ({active:true,currency:investment?(accountById(filters.account)?.currency || 'KRW'):'KRW',account_id:investment?filters.account:'',flow_type:flowType ?? (resource==='budgets'?'expense':undefined),category:resource==='budgets' && flowType!=='income'?(filters.budget[0] ?? ''):'',category_2:filters.budget[1] ?? '',category_3:filters.budget[2] ?? '',month:monthInput.value,start_month:monthInput.value,date:today(),payment_date:today(),trade_date:today(),start_date:today(),tax_amount:0}[key] ?? '');
-  if (!record && resource==='asset-snapshots' && parent && key in parent) value=parent[key];
+  if (!record && ['asset-items','asset-snapshots'].includes(resource) && parent && key in parent) value=parent[key];
   if (detailBudget) {
    if (key==='category') value=parent?.category ?? value;
    if (key==='category_2') value=parent?budgetSecond(parent):record?budgetSecond(record):value;
@@ -996,7 +1007,11 @@ async function openEditor(resource, id, flowType, parent=null) {
   let choices=key==='type'?['bank','cash','brokerage','retirement','other']:key==='currency'?['KRW','USD']:key==='active'?['true','false']:key==='flow_type'?['income','expense','investment','transfer','debt_principal']:key==='category'&&resource==='asset-items'?['cash','deposit','property','other']:null;
   let options=choices?.map(c=>[c,words[c] || c]);
   const fk={account_id:'accounts',asset_id:'asset-items',loan_id:'liabilities'}[key];
-  if(fk) options=(collections[fk] || []).filter(r=>!investment || key!=='account_id' || investmentAccount(r)).map(r=>[r[idKeys[fk]],r.name]);
+  if(fk) options=(collections[fk] || []).filter(r=>{
+   if (key!=='account_id') return true;
+   if (resource==='asset-items') return !investmentAccount(r);
+   return !investment || investmentAccount(r);
+  }).map(r=>[r[idKeys[fk]],r.name]);
   const optional=['note','institution','end_month'].includes(key) || (key==='category_3' && !parent) || (resource==='dividends' && key==='symbol');
   const required=optional?'':'required';
   let field;
@@ -1174,6 +1189,15 @@ workspace.addEventListener('click',async e=>{
    const snapshotId=latest?.date.startsWith(month)?latest.snapshot_id:null;
    await openEditor('asset-snapshots',snapshotId,null,{asset_id:assetId,date:cutoff,amount:latest?.amount ?? ''});
   }
+  else if(el.dataset.action==='add-deposit'){
+   if (workspace.hasAttribute('aria-busy')) return;
+   const eligible=collections.accounts.filter(account=>!investmentAccount(account) && [true,'TRUE','true',1].includes(account.active));
+   if (!eligible.length) {
+    message('예적금을 등록하려면 먼저 일반 계좌를 추가하세요.',true);
+    return;
+   }
+   await openEditor('asset-items',null,null,{category:'deposit',account_id:eligible.length===1?eligible[0].account_id:''});
+  }
   else if(el.dataset.action==='edit-asset-item'){
    const picker=$('#asset-to-edit');
    if (!picker.value) {
@@ -1184,6 +1208,18 @@ workspace.addEventListener('click',async e=>{
    await openEditor('asset-items',picker.value);
   }
   else if(el.dataset.edit) await openEditor(el.dataset.edit,el.dataset.id);
+  else if(el.dataset.deleteInvestment){
+   if (workspace.hasAttribute('aria-busy')) return;
+   const resource=el.dataset.deleteInvestment;
+   const row=collections[resource].find(entry=>entry[idKeys[resource]]===el.dataset.id);
+   if (!row) return;
+   const name=row.name || row.symbol || accountById(row.account_id)?.name || '';
+   const date=row.date || row.payment_date || row.trade_date;
+   if (!confirm(`${date} ${name} ${titles[resource]} 기록을 삭제할까요?`)) return;
+   await api('/'+resource+'/'+el.dataset.id,'DELETE',{expected_version:Number(row.version)});
+   message('삭제했습니다.');
+   await render();
+  }
   else if(el.dataset.delete){const row=collections.budgets.find(r=>r.budget_id===el.dataset.delete);if(confirm(`“${row.item}” 예산을 삭제할까요?`)){await api('/budgets/'+row.budget_id,'DELETE',{expected_version:Number(row.version)});message('삭제했습니다.');await render();}}
   else if(['save-template','load-template'].includes(el.dataset.action)){
    const month=monthInput.value;

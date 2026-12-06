@@ -370,8 +370,12 @@ def test_asset_balance_groups_use_month_end_cost_basis_and_deposit_balances(send
     groups = client.get('/api/v1/assets?date=2026-11-30').json['data']['balance_groups']
     assert {(row['name'], row['currency']): row['amount'] for row in groups} == {
         ('토스증권', 'KRW'): 100, ('ISA', 'KRW'): 200, ('연금저축', 'KRW'): 700,
-        ('연금저축', 'USD'): 5, ('주택청약저축', ''): None, ('신한운동화적금', 'KRW'): 50,
+        ('연금저축', 'USD'): 5, ('신한운동화적금', 'KRW'): 50,
     }
+    deposit = add(send, 'asset-items', account_id=bank['account_id'], category='deposit', name='직접 등록한 적금')
+    result = client.get('/api/v1/assets?date=2026-11-30').json['data']
+    assert {'kind': '예적금 잔액', 'name': '직접 등록한 적금', 'currency': 'KRW', 'amount': None} in result['balance_groups']
+    assert any(row['asset_id'] == deposit['asset_id'] and row['active'] for row in result['deposit_assets'])
 
 
 def test_dividend_years_and_monthly_account_totals(send, client):
@@ -552,3 +556,21 @@ def test_dividend_batch_accepts_selected_account_symbol(send, client):
     assert send('/dividends/batch', payload).status_code == 201
     row, = client.get('/api/v1/dividends?year=2026').json['data']
     assert (row['symbol'], row['account_id']) == ('AAA', first['account_id'])
+
+
+def test_delete_investment_records_clears_metadata_and_respects_version(send, client):
+    broker = add(send, 'accounts', name='토스증권', type='brokerage', currency='KRW')
+    common = {'account_id': broker['account_id'], 'symbol': 'AAA', 'currency': 'KRW',
+              'investment_category': 'ETF'}
+    holding = add(send, 'holdings', **common, date='2026-11-01', name='주식', cost_basis=100, market_value=110)
+    dividend = add(send, 'dividends', **common, payment_date='2026-11-01', gross_amount=10,
+                   tax_amount=1, net_amount=9, dividend_group='토스증권')
+    gain = add(send, 'realized-gains', **common, trade_date='2026-11-01', profit=20)
+    for resource, identifier in (('holdings', holding['holding_id']), ('dividends', dividend['dividend_id']),
+                                 ('realized-gains', gain['gain_id'])):
+        path = f'/{resource}/{identifier}'
+        assert send(path, {'expected_version': 0}, 'DELETE').status_code == 409
+        assert send(path, {'expected_version': 1}, 'DELETE').json['data']['deleted'] == identifier
+        assert client.get(f'/api/v1/{resource}?year=2026').json['data'] == []
+    data = client.get('/api/v1/backup').json['tables']
+    assert data['settings'] == []

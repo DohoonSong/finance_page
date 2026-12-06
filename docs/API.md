@@ -30,14 +30,14 @@
 | `/asset-snapshots`, `/asset-snapshots/{id}` | GET, POST / PATCH | 자산 스냅샷 |
 | `/liabilities`, `/liabilities/{id}` | GET, POST / PATCH | KRW 대출 |
 | `/liability-snapshots`, `/liability-snapshots/{id}` | GET, POST / PATCH | 대출 잔액 |
-| `/holdings?account_id=...`, `/holdings/{id}` | GET, POST / PATCH | 보유종목 스냅샷 |
+| `/holdings?account_id=...`, `/holdings/{id}` | GET, POST / PATCH, DELETE | 보유종목 스냅샷 |
 | `/portfolio-summary` | GET | 계좌별 최신 보유종목과 누적 투자 손익. 선택 파라미터 `account_id`, `investment_category` |
-| `/dividends?year=YYYY`, `/dividends/{id}` | GET, POST / PATCH | 배당 원장 |
+| `/dividends?year=YYYY`, `/dividends/{id}` | GET, POST / PATCH, DELETE | 배당 원장 |
 | `/holdings/batch` | PATCH | 여러 보유종목 스냅샷의 취득 원가와 평가액을 일괄 수정 |
 | `/dividends/batch` | PATCH | 토스증권 또는 ISA 한 계좌의 배당 금액을 일괄 수정 |
 | `/dividends/batch` | POST | 공통 `payment_date`와 `items` 1~50건을 한 번에 등록 |
 | `/dividend-summary?year=YYYY` | GET | 월·통화별 총배당/세금/순배당. 선택 파라미터 `account_id`, `investment_category` |
-| `/realized-gains`, `/realized-gains/{id}` | GET, POST / PATCH | 실현 손익 |
+| `/realized-gains`, `/realized-gains/{id}` | GET, POST / PATCH, DELETE | 실현 손익 |
 | `/closings`, `/closings/{month}` | GET | 전체 리비전 / 특정 월 상세 |
 | `/closings/{month}/preview` | POST | `{}` 또는 `expected_version` 필드. 계산만 수행 |
 | `/closings/{month}/finalize` | POST | 미리보기의 `revision`을 `expected_version`으로, `data_hash` 전달 |

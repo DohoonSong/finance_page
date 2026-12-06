@@ -268,7 +268,7 @@ def asset_balance_groups(data, cutoff):
             deposits[item['group_name'], item['currency']] += int(row['amount'])
 
     result = []
-    for kind, names, balances in (('투자 원금', investment_names, investment), ('예적금 잔액', DEPOSIT_NAMES, deposits)):
+    for kind, names, balances in (('투자 원금', investment_names, investment), ('예적금 잔액', (), deposits)):
         keys = set(balances)
         if kind == '예적금 잔액':
             keys.update((item['group_name'], item['currency']) for item in items.values() if item['active'])
@@ -385,6 +385,12 @@ def write_record(repo, rid, table, payload, method='POST', identifier=None, expe
             operations = [operation(table, row_for(raw, table, identifier), {})]
             if table == 'budget_items' and category_row is not None:
                 operations.append(operation('settings', category_row, {}))
+            if table in CATEGORY_TABLES:
+                keys = {category_key(table, identifier)}
+                if table == 'dividends':
+                    keys.add(DIVIDEND_GROUP_PREFIX + identifier)
+                operations.extend(operation('settings', index, {})
+                                  for index, entry in enumerate(raw['settings'][1:], 2) if entry and entry[0] in keys)
             return [operations], {'deleted': identifier}
         merged = {k: existing[k] for k in MODELS[table].model_fields} if existing else {}
         merged.update(payload)

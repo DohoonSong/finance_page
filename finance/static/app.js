@@ -245,7 +245,10 @@ const isBudgetOutflow = row => ['expense','investment','debt_principal'].include
 const incomeShare = (amount,income) => income>0?Number(amount)/income:null;
 const percentage = ratio => ratio==null?'—':incomeShareFormat.format(ratio);
 const percentOnly = () => percentToggle?.checked === true;
-const budgetValue = (amount,income) => percentOnly()?percentage(incomeShare(amount,income)):money(amount);
+const budgetValue = (amount,income) => {
+ const share=percentage(incomeShare(amount,income));
+ return percentOnly()?share:`${money(amount)} (${share})`;
+};
 const budgetLevels=['category','category_2'];
 const budgetSecond = row => row.category_2 || row.item;
 const budgetLevel = (row,level) => level===0?(row.category || ''):budgetSecond(row);
@@ -419,7 +422,7 @@ function actualExpenseGroups(rows, fields, income, budgetRows) {
   const budget=rule && spendingBudget(budgetRows,rule);
   const ratio=rule?`<span class="caption">${esc(rule.label)} 대비 ${percentage(incomeShare(group.comparable,budget))}</span>`:'';
   return `<details class="actual-expense-group">
-  <summary><span class="actual-expense-line"><span>${esc(category || '미분류')}</span>${rule && percentOnly()?'':`<strong>${budgetValue(group.amount,income)}</strong>`}${ratio}</span></summary>
+  <summary><span class="actual-expense-line"><span>${esc(category || '미분류')}</span><strong>${budgetValue(group.amount,income)}</strong>${ratio}</span></summary>
   ${Array.from(group.subgroups,([subcategory,subgroup])=>`<details class="actual-expense-detail">
    <summary><span class="actual-expense-line"><span>${esc(subcategory || '미분류')}</span>
     <strong>${budgetValue(subgroup.amount,income)}</strong></span></summary>
@@ -447,7 +450,7 @@ function actualDetails(actuals, budgetRows=[]) {
  }));
  const fields=percentOnly()
   ?['date','category','subcategory','income_share']
-  :['date','category','subcategory','item','amount','payment_method','note'];
+  :['date','category','subcategory','item','amount','income_share','payment_method','note'];
  return [['expense','실제 소비'],['income','실제 수입'],['transfer','계좌 이체']]
   .map(([flow,label])=>{
    const matching=rows.filter(row=>row.flow_type===flow);
@@ -523,7 +526,7 @@ function nonSalaryIncomeSection(rows) {
   || a.subcategory.localeCompare(b.subcategory,'ko'));
  const content=entries.length
   ?table([...entries,{category:'합계',amount:total}].map(row=>({...row,income_share:incomeShare(row.amount,income)})),
-   percentOnly()?['category','subcategory','income_share']:['category','subcategory','amount'])
+   percentOnly()?['category','subcategory','income_share']:['category','subcategory','amount','income_share'])
   :'<p class="caption">급여 외 수입이 없습니다.</p>';
  return `<div class="actual-table"><h3>급여 외 수입</h3>${content}</div>`;
 }
@@ -538,7 +541,7 @@ function spendingComparison(budgetRows,actualRows,notice='',savedMode=null) {
  }
  const categories=Array.from(totals,([category,amount])=>({category,amount,income_share:incomeShare(amount,income)}));
  const masked=percentOnly();
- const overview=categories.length?table(categories,['category',masked?'income_share':'amount'])
+ const overview=categories.length?table(categories,masked?['category','income_share']:['category','amount','income_share'])
   :'<p class="caption">선택한 달에 등록된 예산 항목이 없습니다.</p>';
  const eventCount=actualRows.reduce((count,row)=>count+(row.event_expense?(row.transaction_count ?? 1):0),0);
  const {comparisons,pending}=compareSpending(budgetRows,actualRows,savedMode ?? excludeEventExpenses);
@@ -630,8 +633,7 @@ function budgetSpendingComposition(rows,summary) {
   return `<div class="spend-track"><span>${label}</span><div class="spend-composition" aria-hidden="true">${rectangles}${unused}</div></div>`;
  };
  const legend=visible.map(group=>`<li><span class="spend-swatch spend-color-${group.color}" aria-hidden="true"></span>
-   <span>${group.name}</span><strong>${budgetValue(group.amount,summary.income)}</strong>
-   ${percentOnly()?'':`<span class="caption">수입 대비 ${percentage(incomeShare(group.amount,summary.income))}</span>`}</li>`).join('');
+   <span>${group.name}</span><strong>${budgetValue(group.amount,summary.income)}</strong></li>`).join('');
  const hint=visible.some(group=>group.amount<0)
   ?'두 막대는 같은 금액 척도입니다. 음수는 줄무늬와 절댓값 너비로 표시합니다.'
   :'수입과 배분·잔액을 같은 금액 척도로 비교합니다.';
@@ -651,16 +653,16 @@ function budgetPage({rows, recurring, summary}) {
   .map(row=>({...row,income_share:incomeShare(row.amount,income)}));
  const expenseTotals=budgetCategoryTotals(rows.filter(isBudgetOutflow),income);
  let html=budgetSpendingComposition(rows,summary);
- html+=panel('수입 항목',table(incomeRows,masked?['category','item','income_share']:['category','item','amount','note'],masked?null:'budgets'),
+ html+=panel('수입 항목',table(incomeRows,masked?['category','item','income_share']:['category','item','amount','income_share','note'],masked?null:'budgets'),
   masked?'':`<button data-add="budgets" data-flow-type="income" ${writable?'':'disabled'}>+ 수입</button>`,
-  `수입 합계 ${budgetValue(income,income)}${!masked && income>0?' · 100%':''}`);
+  `수입 합계 ${budgetValue(income,income)}`);
  html+=panel('월별 예산 항목',table(expenseTotals,masked?['category','income_share']:['category','amount','income_share']),'',
   '소비·투자 배분·원금 상환의 수입 대비 비중입니다. 계좌 이체는 상세에서 확인할 수 있습니다.');
  html+=panel('상세 예산 항목',`<div id="budget-filters">${budgetFilterButtons(rows)}</div><div id="budget-details">${budgetDetailTable(rows,income)}</div>`,
   masked?'':`<button data-action="copy" ${writable?'':'disabled'}>다른 월에서 복사</button><button data-action="load-template" ${writable && !rows.length?'':'disabled'}>반복 예산 불러오기</button>${button('budgets')}`,
   masked?'':'2차 금액은 직접 입력한 금액과 3차 항목의 합계입니다. 기존 금액을 나눌 때는 2차 금액도 함께 조정하세요.');
- const repeatRows=masked?recurring.map(row=>({...row,income_share:row.flow_type==='transfer'?null:incomeShare(row.amount,income)})):recurring;
- html+=panel('반복 예산 템플릿',table(repeatRows,['category','category_2','category_3','item','flow_type','day',masked?'income_share':'amount','start_month','end_month','active'],masked?null:'recurring-items'),
+ const repeatRows=recurring.map(row=>({...row,income_share:row.flow_type==='transfer'?null:incomeShare(row.amount,income)}));
+ html+=panel('반복 예산 템플릿',table(repeatRows,['category','category_2','category_3','item','flow_type','day',...(masked?[]:['amount']),'income_share','start_month','end_month','active'],masked?null:'recurring-items'),
   masked?'':`<button data-action="save-template" ${writable && rows.length?'':'disabled'}>현재 월 예산 복사</button>`+button('recurring-items'),masked?'선택 월의 예산 수입을 기준으로 표시합니다. 월 예산에는 자동으로 더하지 않습니다.':'반복 항목은 템플릿으로 저장됩니다. 월 예산에는 자동으로 더하지 않습니다.');
  return html;
 }

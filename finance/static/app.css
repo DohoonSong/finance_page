@@ -255,3 +255,17 @@ input.expense-event-checkbox, .expense-event-toggle input {
  resize: vertical;
 }
 .closing-memo { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.topbar .shared-month-picker {
+ min-width: 0;
+ max-width: none;
+}
+.topbar .shared-month-picker input {
+ width: 9rem;
+ padding: .3rem .45rem;
+}
+@media (max-width: 700px) {
+ .topbar { gap: .5rem; height: auto; min-height: 50px; padding: .35rem .75rem; }
+ .topbar-actions { gap: .45rem; }
+ .topbar .badge { display: none; }
+}

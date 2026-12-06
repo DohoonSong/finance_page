@@ -7,14 +7,29 @@ const tossCategories = JSON.parse(document.body.dataset.tossCategories);
 const filters = {budget:[null,null], account:'', category:'', holdingName:'', dividendSymbol:'', dividendGroup:''};
 const actualsEnabled = document.body.dataset.actuals==='true';
 const writable = document.body.dataset.writes === 'true';
-if (['investments','settings'].includes(page)) $('.month-picker').hidden=true;
 const csrf = $('meta[name="csrf-token"]').content;
 const monthInput = $('#month');
 const dividendYear = $('#dividend-year');
 const percentToggle = $('#percent-only');
-monthInput.value = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Seoul',year:'numeric',month:'2-digit'}).format(new Date());
-const currentYear = monthInput.value.slice(0,4);
-if (dividendYear) dividendYear.add(new Option(currentYear+'년',currentYear));
+const monthStorageKey='finance.queryMonth';
+const currentMonth = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Seoul',year:'numeric',month:'2-digit'}).format(new Date());
+const currentYear = currentMonth.slice(0,4);
+const validQueryMonth = value => /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(value);
+let queryMonth=currentMonth;
+try {
+ const stored=localStorage.getItem(monthStorageKey);
+ if (validQueryMonth(stored)) queryMonth=stored;
+} catch (_) {
+ // The browser may block persistent storage.
+}
+function setQueryMonth(value) {
+ if (validQueryMonth(value) && value!==queryMonth) {
+  queryMonth=value;
+  try { localStorage.setItem(monthStorageKey,value); } catch (_) {}
+ }
+ monthInput.value=queryMonth;
+}
+monthInput.value=queryMonth;
 const today = () => new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Seoul'}).format(new Date());
 const money = (n, c='KRW') => `${Number(n || 0).toLocaleString('ko-KR')} ${c === 'KRW' ? '원' : c}`;
 const incomeShareFormat = new Intl.NumberFormat('ko-KR',{style:'percent',maximumFractionDigits:2});
@@ -662,7 +677,7 @@ async function render(focusFilter=null) {
  try {
   const month=monthInput.value;
   if (!month) throw new Error('조회 월을 선택하세요.');
-  const year=dividendYear?.value || month.slice(0,4);
+  const year=month.slice(0,4);
   let html='';
   if (page==='dashboard') {
    const d=await api('/dashboard?month='+month), k=d.assets.by_currency.KRW;
@@ -926,8 +941,7 @@ async function saveDividendBatch(form) {
  }));
  const result=await api('/dividends/batch','POST',{payment_date,items});
  const year=payment_date.slice(0,4);
- if (![...dividendYear.options].some(option=>option.value===year)) dividendYear.add(new Option(year+'년',year));
- dividendYear.value=year;
+ if (year!==queryMonth.slice(0,4)) setQueryMonth(payment_date.slice(0,7));
  filters.dividendGroup='';
  filters.dividendSymbol='';
  dividendAccountViews.clear();
@@ -1265,8 +1279,16 @@ workspace.addEventListener('change',e=>{
  const key=e.target.dataset.filter;
  if (key) changeFilter(key,e.target.value);
 });
-monthInput.addEventListener('change',()=>render());
+monthInput.addEventListener('change',()=>{
+ const previous=queryMonth;
+ setQueryMonth(monthInput.value);
+ if (queryMonth!==previous) {
+  dividendAccountViews.clear();
+  render();
+ }
+});
 dividendYear?.addEventListener('change',()=>{
+ setQueryMonth(dividendYear.value+queryMonth.slice(4));
  dividendAccountViews.clear();
  render();
 });

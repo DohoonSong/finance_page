@@ -153,14 +153,12 @@ def test_close_revision_hash_and_immutability(send, client):
     assert closed.status_code == 200, closed.json
     assert closed.json['data']['status'] == 'closed'
     assert send('/closings/2026-10/finalize', request, rid=rid).json == closed.json
-    assert send('/budgets/' + row['budget_id'], {'amount': 200, 'expected_version': 1}, 'PATCH').status_code == 409
-    assert send('/closings/2026-10/reopen', {'expected_version': 1}).status_code == 200
     assert send('/budgets/' + row['budget_id'], {'amount': 200, 'expected_version': 1}, 'PATCH').status_code == 200
     preview = send('/closings/2026-10/preview', {}).json['data']
-    assert send('/closings/2026-10/finalize', {'expected_version': 2, 'data_hash': preview['data_hash']}).status_code == 200
+    assert send('/closings/2026-10/finalize', {'expected_version': 1, 'data_hash': preview['data_hash']}).status_code == 200
     history = client.get('/api/v1/closings/2026-10').json['data']
     assert [r['revision'] for r in history['items']] == [1, 2]
-    assert len(history['details']) == 2
+    assert [r['amount'] for r in history['details']] == [100, 200]
     assert len(client.get('/api/v1/net-worth/history').json['data']) == 1
 
 
@@ -490,7 +488,7 @@ def test_dividend_amount_batch_is_account_scoped_and_atomic(send, client):
         (60, 2, 'ISA'), (60, 2, 'ISA'), (90, 1, 'ISA')]
 
 
-def test_dividend_batch_payment_date_respects_closing_and_refreshes_summary(send, client):
+def test_dividend_batch_payment_date_can_change_after_closing(send, client):
     broker = add(send, 'accounts', name='ISA', type='brokerage', currency='KRW')
     dividend = add(send, 'dividends', account_id=broker['account_id'], payment_date='2026-11-11',
                    gross_amount=100, tax_amount=10, net_amount=90, currency='KRW')
@@ -505,9 +503,8 @@ def test_dividend_batch_payment_date_respects_closing_and_refreshes_summary(send
         return send('/dividends/batch', {'items': [{**item, 'payment_date': date}]}, 'PATCH')
 
     assert change('2026-11-31').status_code == 422
-    blocked = change('2026-10-20')
-    assert blocked.status_code == 409
-    assert blocked.json['error']['code'] == 'period_closed'
+    assert change('2026-10-20').status_code == 200
+    item['expected_version'] = 2
     assert change('2026-12-03').status_code == 200
     summary = client.get('/api/v1/dividend-summary?year=2026').json['data']
     assert [(row['month'], row['isa_gross_amount'], row['net_amount']) for row in summary] == [
@@ -642,3 +639,20 @@ def test_closing_history_keeps_account_amounts_per_month(send, client):
         assert groups['asset']['amount'] == balance
         assert groups['investment']['market_value'] == balance + 15
         assert groups['dividend']['net_amount'] == balance // 10 - 1
+
+
+def test_asset_can_change_in_december_without_changing_november_history(send, client):
+    bank = account(send)
+    asset = add(send, 'asset-items', account_id=bank['account_id'], category='deposit', name='11월 이름')
+    add(send, 'asset-snapshots', date='2026-11-30', asset_id=asset['asset_id'], amount=500)
+    path = '/closings/2026-11'
+    preview = send(path + '/preview', {}).json['data']
+    assert send(path + '/finalize', {'expected_version': 0, 'data_hash': preview['data_hash']}).status_code == 200
+    before = client.get('/api/v1' + path).json['data']
+
+    assert send('/asset-items/' + asset['asset_id'], {'expected_version': 1, 'name': '12월 이름'}, 'PATCH').status_code == 200
+    december = add(send, 'asset-snapshots', date='2026-12-31', asset_id=asset['asset_id'], amount=800)
+    assert send('/asset-snapshots/' + december['snapshot_id'],
+                {'expected_version': 1, 'amount': 900}, 'PATCH').status_code == 200
+    assert client.get('/api/v1/assets?date=2026-12-31').json['data']['by_currency']['KRW']['assets_total'] == 900
+    assert client.get('/api/v1' + path).json['data'] == before

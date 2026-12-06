@@ -41,7 +41,7 @@
 | `/closings`, `/closings/{month}` | GET | 전체 리비전 / 특정 월 상세 |
 | `/closings/{month}/preview` | POST | `{}` 또는 `expected_version` 필드. 계산만 수행 |
 | `/closings/{month}/finalize` | POST | 미리보기의 `revision`을 `expected_version`으로, `data_hash` 전달 |
-| `/closings/{month}/reopen` | POST | 현재 `revision`을 `expected_version`으로 전달 |
+| `/closings/{month}/reopen` | POST | 이전 클라이언트 호환용. 현재 `revision`으로 열린 리비전 생성 |
 | `/net-worth/history` | GET | 월별 최신 리비전 중 closed만 반환 |
 | `/settings` | GET, PATCH | 수정은 `display_name`, 조회 결과의 문자열 `version`을 `expected_version`으로 전달 |
 | `/backup` | GET | 인증된 JSON 다운로드 |
@@ -62,9 +62,9 @@
 
 보유종목의 `portfolio_group`은 포트폴리오 묶음입니다. 토스는 기존 투자 분류를 읽고, 다른 계좌는 이름을 직접 입력할 수 있습니다. `/portfolio-summary`의 `investment_category` 필터에는 묶음 이름을 전달할 수 있습니다. 배당 목록은 지급일 내림차순이며, `/dividend-summary`에는 선택 파라미터 `month=YYYY-MM`과 `symbol`을 함께 전달할 수 있습니다.
 
-보유종목 금액 일괄 수정의 각 `items` 항목에는 `holding_id`, `expected_version`, `cost_basis`, `market_value`가 필요합니다. 유효하지 않거나 마감됐거나 버전이 달라진 스냅샷이 하나라도 있으면 요청 전체가 거부됩니다.
+보유종목 금액 일괄 수정의 각 `items` 항목에는 `holding_id`, `expected_version`, `cost_basis`, `market_value`가 필요합니다. 유효하지 않거나 버전이 달라진 스냅샷이 하나라도 있으면 요청 전체가 거부됩니다.
 
-배당 금액 일괄 수정의 각 `items` 항목에는 `dividend_id`, `expected_version`, `gross_amount`, `tax_amount`가 필요합니다. 선택 필드 `payment_date`로 지급일을 변경할 수 있습니다. 기존 지급일과 변경할 지급일 모두 마감 검사를 적용합니다. 순배당은 총배당에서 세금을 빼서 계산합니다.
+배당 금액 일괄 수정의 각 `items` 항목에는 `dividend_id`, `expected_version`, `gross_amount`, `tax_amount`가 필요합니다. 선택 필드 `payment_date`로 지급일을 변경할 수 있습니다. 순배당은 총배당에서 세금을 빼서 계산합니다.
 
 배당 일괄 등록의 각 `items` 항목에는 `account_id`, `gross_amount`, 선택 필드 `dividend_group`, `symbol`을 전달합니다. 종목 코드는 선택한 계좌의 보유종목에서 가져옵니다. 통화는 계좌에서 가져오며 세금은 0으로 저장합니다. 유효하지 않은 항목이 있으면 요청 전체가 거부됩니다.
 

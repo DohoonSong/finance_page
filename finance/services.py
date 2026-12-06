@@ -307,21 +307,6 @@ def dividend_summary(data, year, *, account_id=None, category=None, month=None, 
     return [{'month': month, 'currency': currency, **v} for (month, currency), v in sorted(groups.items())]
 
 
-def assert_open(data, table, record):
-    closed = [r['month'] for r in effective_closings(data) if r['status'] in ('closed', 'preparing')]
-    if not closed:
-        return
-    field = {'budget_items': 'month', 'asset_snapshots': 'date', 'liability_snapshots': 'date', 'holdings': 'date', 'dividends': 'payment_date', 'realized_gains': 'trade_date'}.get(table)
-    if field:
-        period = record[field][:7]
-        # Snapshot/cumulative changes can affect all later closes, even open gaps.
-        blocked = period in closed if table == 'budget_items' else period <= max(closed)
-        if blocked:
-            raise AppError('마감된 기간에 영향을 주는 변경입니다. 관련 월을 새 리비전으로 재개하세요.', 409, 'period_closed')
-    elif table in ('accounts', 'asset_items', 'liabilities'):
-        raise AppError('마감 이후 기준정보 수정은 지원하지 않습니다. 새 항목을 추가하세요.', 409, 'period_closed')
-
-
 def validate_record(table, payload, data, existing=None):
     try:
         validated = MODELS[table].model_validate(payload).model_dump(mode='json')
@@ -372,7 +357,6 @@ def write_record(repo, rid, table, payload, method='POST', identifier=None, expe
                 raise AppError('항목을 찾을 수 없습니다.', 404)
             if type(expected_version) is not int or expected_version != int(existing['version']):
                 raise AppError('다른 변경이 있습니다. 새로고침 후 다시 시도하세요.', 409, 'version_conflict')
-            assert_open(data, table, existing)
         elif expected_version != 0 or type(expected_version) is not int:
             raise AppError('생성 요청은 expected_version=0이 필요합니다.', 400)
         if table == 'budget_items':
@@ -413,8 +397,6 @@ def write_record(repo, rid, table, payload, method='POST', identifier=None, expe
             if values[1] and not values[0]:
                 raise AppError('3차 분류를 입력하려면 2차 분류가 필요합니다.')
         record = validate_record(table, merged, data, existing)
-        if method != 'POST' or table not in ('accounts', 'asset_items', 'liabilities'):
-            assert_open(data, table, record)
         stamp = now()
         record.update({SCHEMA[table][0]: identifier or str(uuid4()), 'created_at': existing.get('created_at', stamp) if existing else stamp, 'updated_at': stamp, 'version': int(existing['version']) + 1 if existing else 1})
         record = {k: record[k] for k in SCHEMA[table]}
@@ -504,7 +486,6 @@ def update_amount_batch(repo, rid, table, rows):
                 version = row['expected_version']
                 if type(version) is not int or version != int(existing['version']):
                     raise AppError('다른 변경이 있습니다. 새로고침 후 다시 시도하세요.', 409, 'version_conflict')
-                assert_open(data, table, existing)
                 payload = {key: existing[key] for key in MODELS[table].model_fields}
                 payload.update({field: row[field] for field in amounts})
                 if dividends:
@@ -522,8 +503,6 @@ def update_amount_batch(repo, rid, table, rows):
                     if 'payment_date' in row:
                         payload['payment_date'] = row['payment_date']
                 record = validate_record(table, payload, data, existing)
-                if record.get('payment_date') != existing.get('payment_date'):
-                    assert_open(data, table, record)
             except AppError as exc:
                 raise AppError(f'{index}번째 {label}: {exc}', exc.status, exc.code) from exc
             updated = {**existing, **record, 'version': version + 1, 'updated_at': stamp}
@@ -539,7 +518,6 @@ def create_dividend_batch(repo, rid, payment_date, rows):
         raise AppError('배당은 한 번에 1~50건을 입력할 수 있습니다.')
 
     def plan(raw, data):
-        assert_open(data, 'dividends', {'payment_date': payment_date})
         accounts = {account['account_id']: account for account in data['accounts']}
         symbols = {(row['account_id'], row['symbol']) for row in data['holdings']
                    if row['symbol'].upper() != 'CASH'}
@@ -625,7 +603,6 @@ def save_recurring_from_budget(repo, rid, month):
 
 def load_recurring_budget(repo, rid, month):
     def plan(raw, data):
-        assert_open(data, 'budget_items', {'month': month})
         if any(row['month'] == month for row in data['budget_items']):
             raise AppError('대상 월에 예산이 이미 있습니다.', 409)
         templates = [row for row in recurring_rows(data) if active(row) and row['start_month'] <= month
@@ -655,7 +632,6 @@ def copy_budget(repo, rid, target, source, expected_version):
     if expected_version != 0 or type(expected_version) is not int or source == target:
         raise AppError('다른 원본 월과 expected_version=0을 지정하세요.', 400)
     def plan(raw, data):
-        assert_open(data, 'budget_items', {'month': target})
         if any(r['month'] == target for r in data['budget_items']):
             raise AppError('대상 월에 예산이 이미 있습니다.', 409)
         records, operations = [], []
@@ -787,16 +763,15 @@ def finalize(repo, rid, month, payload):
         current = max(rows, key=lambda r: int(r['revision']), default=None)
         if type(payload.get('expected_version')) is not int or payload['expected_version'] != preview['revision']:
             raise AppError('월마감 리비전이 변경되었습니다.', 409)
-        if current and current['status'] == 'closed':
-            raise AppError('이미 마감되었습니다. 새 리비전으로 재개하세요.', 409)
         if preview['blockers']:
             raise AppError(' '.join(preview['blockers']), 422)
         if payload.get('data_hash') != preview['data_hash']:
             raise AppError('미리보기 이후 데이터가 바뀌었습니다. 미리보기를 갱신하세요.', 409)
-        cid = current['closing_id'] if current else str(uuid4())
-        revision = int(current['revision']) if current else 1
-        closing = {'closing_id': cid, 'month': month, 'status': 'preparing', 'revision': revision, **preview['summary'], 'data_hash': preview['data_hash'], 'closed_at': '', 'created_at': current['created_at'] if current else now()}
-        row = row_for(raw, 'monthly_closings', cid) if current else len(raw['monthly_closings']) + 1
+        reuse_open = current and current['status'] == 'open'
+        cid = current['closing_id'] if reuse_open else str(uuid4())
+        revision = preview['revision'] if reuse_open else preview['revision'] + 1
+        closing = {'closing_id': cid, 'month': month, 'status': 'preparing', 'revision': revision, **preview['summary'], 'data_hash': preview['data_hash'], 'closed_at': '', 'created_at': current['created_at'] if reuse_open else now()}
+        row = row_for(raw, 'monthly_closings', cid) if reuse_open else len(raw['monthly_closings']) + 1
         details = [operation('closing_details', len(raw['closing_details']) + i + 1, {'closing_id': cid, 'revision': revision, **d}) for i, d in enumerate([*preview['details'], closing_loan_detail(month, preview['closing_loans']), *preview['account_details']])]
         closed = {**closing, 'status': 'closed', 'closed_at': now()}
         return [[operation('monthly_closings', row, {**closing, 'status': 'open'})], [operation('monthly_closings', row, closing)], details, [operation('monthly_closings', row, closed)]], closed
@@ -817,6 +792,8 @@ def reopen(repo, rid, month, payload):
 def effective_closings(data):
     latest_rows = {}
     for r in data['monthly_closings']:
+        if r['status'] != 'closed':
+            continue
         if r['month'] not in latest_rows or int(r['revision']) > int(latest_rows[r['month']]['revision']):
             latest_rows[r['month']] = r
     return list(latest_rows.values())

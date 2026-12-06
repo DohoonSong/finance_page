@@ -673,6 +673,52 @@ def copy_budget(repo, rid, target, source, expected_version):
     return repo.mutate(rid, ['copy', target, source, expected_version], plan)
 
 
+CLOSING_ACCOUNT_DETAIL = 'closing_account'
+
+
+def closing_account_details(data, month, assets):
+    cutoff = month_end(month)
+    accounts = {row['account_id']: row for row in data['accounts']}
+    asset_ids = {row['asset_id']: row['account_id'] for row in data['asset_items']}
+    loans = {row['loan_id']: row['name'] for row in data['liabilities']}
+    rows = {}
+
+    def record(kind, identifier, name, currency, field, amount):
+        row = rows.setdefault((kind, identifier), {'kind': kind, 'name': name, 'currency': currency})
+        row[field] = row.get(field, 0) + int(amount)
+
+    lease = lease_budget(data, month)
+    for detail in assets['details']:
+        identifier = detail['item_id']
+        if detail['item_type'] == 'asset':
+            account = accounts[asset_ids[identifier]]
+            record('asset', account['account_id'], account['name'], account['currency'], 'amount', detail['amount'])
+        elif detail['item_type'] == 'liability':
+            name = loans[identifier]
+            if lease['lease_total'] is None or '전세' not in name:
+                record('loan', identifier, name, 'KRW', 'balance', detail['amount'])
+    if lease['lease_total'] is not None:
+        record('loan', 'lease_budget', '전세대출 (상환금 반영)', 'KRW', 'balance', lease['lease_total'])
+    elif lease['lease_repayment']:
+        remaining = lease['lease_repayment']
+        for (kind, identifier), row in rows.items():
+            if kind == 'loan' and '전세' in loans[identifier]:
+                repayment = min(row['balance'], remaining)
+                row['balance'] -= repayment
+                remaining -= repayment
+    for portfolio in portfolio_summary(data, cutoff):
+        for field in ('cost_basis', 'market_value', 'unrealized_profit'):
+            record('investment', portfolio['account_id'], portfolio['name'], portfolio['currency'], field, portfolio[field])
+    for dividend in data['dividends']:
+        if dividend['payment_date'][:7] == month:
+            account = accounts[dividend['account_id']]
+            for field in ('gross_amount', 'tax_amount', 'net_amount'):
+                record('dividend', account['account_id'], account['name'], account['currency'], field, dividend[field])
+    return [{'item_type': CLOSING_ACCOUNT_DETAIL, 'item_id': f'{kind}/{identifier}', 'as_of_date': cutoff,
+             'amount': 0, 'source_ref': json.dumps(row, ensure_ascii=False)}
+            for (kind, identifier), row in rows.items()]
+
+
 CLOSING_LOAN_TOTAL = 'closing_loan_total'
 
 
@@ -691,7 +737,12 @@ def closing_loan_total(data, month, assets):
 
 def closing_balance_rows(rows, details):
     loans = {row['closing_id']: row['amount'] for row in details if row['item_type'] == CLOSING_LOAN_TOTAL}
-    return [{**row, 'closing_loans': loans.get(row['closing_id'], row['liabilities_total'])} for row in rows]
+    accounts = defaultdict(list)
+    for detail in details:
+        if detail['item_type'] == CLOSING_ACCOUNT_DETAIL:
+            accounts[detail['closing_id']].append(json.loads(detail['source_ref']))
+    return [{**row, 'closing_loans': loans.get(row['closing_id'], row['liabilities_total']),
+             'account_details': accounts.get(row['closing_id'], [])} for row in rows]
 
 
 def closing_loan_detail(month, amount):
@@ -722,9 +773,10 @@ def close_preview(data, month):
                 details.append({'item_type': table, 'item_id': r[SCHEMA[table][0]], 'amount': r[amount], 'as_of_date': r[field], 'source_ref': table + '/' + r[SCHEMA[table][0]]})
     summary = {**assets['by_currency']['KRW'], 'budget_balance': budget['budget_balance'], 'portfolio_profit': sum(p['total_profit'] for p in portfolio if p['currency'] == 'KRW')}
     loans = closing_loan_total(data, month, assets)
-    digest = hashlib.sha256(json.dumps({'summary': summary, 'details': details, 'portfolio': portfolio, 'closing_loans': loans}, sort_keys=True).encode()).hexdigest()
+    accounts = closing_account_details(data, month, assets)
+    digest = hashlib.sha256(json.dumps({'summary': summary, 'details': details, 'portfolio': portfolio, 'closing_loans': loans, 'accounts': accounts}, sort_keys=True).encode()).hexdigest()
     revisions = [int(r['revision']) for r in data['monthly_closings'] if r['month'] == month]
-    return {'month': month, 'revision': max(revisions, default=0), 'summary': summary, 'details': details, 'closing_loans': loans, 'data_hash': digest, 'blockers': blockers, 'can_finalize': not blockers}
+    return {'month': month, 'revision': max(revisions, default=0), 'summary': summary, 'details': details, 'closing_loans': loans, 'account_details': accounts, 'data_hash': digest, 'blockers': blockers, 'can_finalize': not blockers}
 
 
 def finalize(repo, rid, month, payload):
@@ -744,7 +796,7 @@ def finalize(repo, rid, month, payload):
         revision = int(current['revision']) if current else 1
         closing = {'closing_id': cid, 'month': month, 'status': 'preparing', 'revision': revision, **preview['summary'], 'data_hash': preview['data_hash'], 'closed_at': '', 'created_at': current['created_at'] if current else now()}
         row = row_for(raw, 'monthly_closings', cid) if current else len(raw['monthly_closings']) + 1
-        details = [operation('closing_details', len(raw['closing_details']) + i + 1, {'closing_id': cid, 'revision': revision, **d}) for i, d in enumerate([*preview['details'], closing_loan_detail(month, preview['closing_loans'])])]
+        details = [operation('closing_details', len(raw['closing_details']) + i + 1, {'closing_id': cid, 'revision': revision, **d}) for i, d in enumerate([*preview['details'], closing_loan_detail(month, preview['closing_loans']), *preview['account_details']])]
         closed = {**closing, 'status': 'closed', 'closed_at': now()}
         return [[operation('monthly_closings', row, {**closing, 'status': 'open'})], [operation('monthly_closings', row, closing)], details, [operation('monthly_closings', row, closed)]], closed
     return repo.mutate(rid, ['finalize', month, payload], plan)

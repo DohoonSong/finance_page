@@ -572,6 +572,26 @@ function closingComparison(snapshot) {
   ?`<details class="actual-table"><summary>이벤트 지출 제외 비교 보기</summary>${spendingComparison(budgets,actuals,'',true)}</details>`:'';
  return spendingComparison(budgets,actuals,'',false)+excluded;
 }
+function closingAccountTables(closedRows) {
+ const entries=closedRows.flatMap(row=>(row.account_details || []).map(detail=>({...detail,month:row.month})));
+ if (!entries.length) return '<p class="caption">저장된 계좌별 이력이 없습니다. 새 리비전으로 마감하면 계좌별 내역이 기록됩니다.</p>';
+ const groups=[
+  ['asset','일반 자산 · 계좌별',['name','currency','amount']],
+  ['loan','대출 · 항목별',['name','currency','balance']],
+  ['investment','투자 · 계좌별',['name','currency','cost_basis','market_value','unrealized_profit']],
+  ['dividend','월별 배당 · 계좌별',['name','currency','gross_amount','tax_amount','net_amount']],
+ ];
+ return groups.map(([kind,title,fields])=>{
+  const matches=entries.filter(row=>row.kind===kind)
+   .sort((a,b)=>a.name.localeCompare(b.name,'ko') || b.month.localeCompare(a.month));
+  return `<section class="actual-table"><h3>${title}</h3>${matches.length?table(matches,['month',...fields]):
+   '<p class="caption">저장된 항목이 없습니다.</p>'}</section>`;
+ }).join('');
+}
+function closingAccountPreview(result) {
+ const account_details=result.account_details.map(row=>JSON.parse(row.source_ref));
+ return closingAccountTables([{month:result.month,account_details}]);
+}
 function actualClosingHistory(month,details) {
  const rows=[...details.items].sort((a,b)=>Number(b.revision)-Number(a.revision));
  const current=rows[0];
@@ -583,7 +603,7 @@ function actualClosingHistory(month,details) {
   return `<details class="actual-table" ${index===0?'open':''}>
    <summary>리비전 ${esc(row.revision)} · ${esc(display(row,'closed_at'))}</summary>
    ${snapshot.memo?`<p class="closing-memo">${esc(snapshot.memo)}</p>`:''}
-   ${closingComparison(snapshot)}</details>`;
+   ${closingComparison(snapshot)}${closingAccountTables([row])}</details>`;
  }).join('');
  const content=`<label>월별 메모<textarea id="closing-memo" maxlength="1000" rows="3" ${writable?'':'readonly'}>${esc(memo)}</textarea></label>
   <div id="close-preview"></div>${versions || '<p class="caption">저장된 예산 대비 지출이 없습니다.</p>'}`;
@@ -778,6 +798,7 @@ async function render(focusFilter=null) {
    const monthly=[...latest.values()].filter(row=>row.status==='closed').sort((a,b)=>b.month.localeCompare(a.month));
    html+=panel('월별 자산·대출',table(monthly,['month','assets_total','closing_loans']),'',
     'KRW 기준. 전세 예산을 반영해 마감한 달은 전세상환금을 대출 잔액에 반영합니다.')
+    +panel('계좌별 월마감 비교',closingAccountTables(monthly),'','각 월의 최신 마감 기준입니다. 대출은 등록된 대출 항목별로 표시합니다.')
     +panel('리비전 이력',table(rows,['month','revision','status','assets_total','closing_loans','budget_balance','closed_at']));
   } else if(page==='settings') {
    const s=await api('/settings');
@@ -1291,7 +1312,7 @@ workspace.addEventListener('click',async e=>{
    const result=await api('/closings/'+month+'/actual-preview','POST',{});
    if (month!==monthInput.value) return;
    closingPreview=result;
-   $('#close-preview').innerHTML=table([result],['assets_total','closing_loans'])+closingComparison(result.snapshot)
+   $('#close-preview').innerHTML=table([result],['assets_total','closing_loans'])+closingComparison(result.snapshot)+closingAccountPreview(result)
     +'<button class="primary" data-action="finalize-actual-closing">검토한 내용으로 마감 확정</button>';
   }
   else if(el.dataset.action==='finalize-actual-closing' && closingPreview?.month===monthInput.value){
@@ -1305,7 +1326,7 @@ workspace.addEventListener('click',async e=>{
    message('메모를 새 리비전으로 저장했습니다.');
    await render();
   }
-  else if(el.dataset.action==='preview'){closingPreview=await api('/closings/'+monthInput.value+'/preview','POST',{expected_version:0});$('#close-preview').innerHTML=table([{...closingPreview.summary,closing_loans:closingPreview.closing_loans}],['assets_total','closing_loans','budget_balance','portfolio_profit'])+closingPreview.blockers.map(s=>`<p class="error">${esc(s)}</p>`).join('')+`<p class="caption">상세 내역 ${closingPreview.details.length}개 · 리비전 ${closingPreview.revision}</p><button class="primary" data-action="finalize" ${closingPreview.can_finalize?'':'disabled'}>검토한 내용으로 마감 확정</button>`;}
+  else if(el.dataset.action==='preview'){closingPreview=await api('/closings/'+monthInput.value+'/preview','POST',{expected_version:0});$('#close-preview').innerHTML=table([{...closingPreview.summary,closing_loans:closingPreview.closing_loans}],['assets_total','closing_loans','budget_balance','portfolio_profit'])+closingAccountPreview(closingPreview)+closingPreview.blockers.map(s=>`<p class="error">${esc(s)}</p>`).join('')+`<p class="caption">상세 내역 ${closingPreview.details.length}개 · 리비전 ${closingPreview.revision}</p><button class="primary" data-action="finalize" ${closingPreview.can_finalize?'':'disabled'}>검토한 내용으로 마감 확정</button>`;}
   else if(el.dataset.action==='finalize'&&closingPreview){await api('/closings/'+closingPreview.month+'/finalize','POST',{expected_version:closingPreview.revision,data_hash:closingPreview.data_hash});message('월마감을 완료했습니다.');await render();}
   else if(el.dataset.action==='reopen'){const rows=collections.closings.filter(r=>r.month===monthInput.value).sort((a,b)=>b.revision-a.revision);if(!rows.length)throw new Error('재개할 마감이 없습니다.');if(confirm('기존 마감은 보존하고 새 리비전으로 재개할까요?')){await api('/closings/'+monthInput.value+'/reopen','POST',{expected_version:Number(rows[0].revision)});message('새 리비전으로 재개했습니다.');await render();}}
  } catch(err){message(err.message,true);} finally{el.disabled=false;}

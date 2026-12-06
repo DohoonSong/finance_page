@@ -612,3 +612,26 @@ def test_month_closing_saves_lease_budget_against_recorded_loans(send, client):
     }).status_code == 200
     row, = client.get('/api/v1/closings').json['data']
     assert (row['assets_total'], row['closing_loans'], row['liabilities_total']) == (0, 1100, 1200)
+
+
+def test_closing_history_keeps_account_amounts_per_month(send, client):
+    bank = account(send)
+    broker = add(send, 'accounts', name='ISA', type='brokerage', currency='KRW')
+    asset = add(send, 'asset-items', name='예금', category='deposit', account_id=bank['account_id'])
+    for month, balance in [('2026-10', 100), ('2026-11', 200)]:
+        day = month + '-01'
+        add(send, 'asset-snapshots', date=day, asset_id=asset['asset_id'], amount=balance)
+        add(send, 'holdings', date=day, account_id=broker['account_id'], name='주식', symbol='AAA',
+            cost_basis=balance, market_value=balance + 15, currency='KRW')
+        add(send, 'dividends', payment_date=day, account_id=broker['account_id'], symbol='AAA',
+            gross_amount=balance // 10, net_amount=balance // 10 - 1, tax_amount=1, currency='KRW')
+        path = f'/closings/{month}'
+        preview = send(path + '/preview', {}).json['data']
+        assert send(path + '/finalize', {'expected_version': 0, 'data_hash': preview['data_hash']}).status_code == 200
+    history = client.get('/api/v1/closings').json['data']
+    for month, balance in [('2026-10', 100), ('2026-11', 200)]:
+        row = next(row for row in history if row['month'] == month)
+        groups = {item['kind']: item for item in row['account_details']}
+        assert groups['asset']['amount'] == balance
+        assert groups['investment']['market_value'] == balance + 15
+        assert groups['dividend']['net_amount'] == balance // 10 - 1

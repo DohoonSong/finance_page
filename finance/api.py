@@ -13,7 +13,7 @@ from .auth import login_required
 from .deployment import deployment_config
 from .expense_events import selected_events, set_event
 from .schema import AppError
-from .services import (CATEGORY_TABLES, CLOSING_LOAN_TOTAL, DIVIDEND_GROUPS, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, closing_balance_rows, copy_budget, create_dividend_batch, date_value, deposit_assets, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
+from .services import (CATEGORY_TABLES, CLOSING_ACCOUNT_DETAIL, CLOSING_LOAN_TOTAL, DIVIDEND_GROUPS, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, closing_balance_rows, copy_budget, create_dividend_batch, date_value, deposit_assets, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
 from .store import GoogleSheets, operation
 
 bp = Blueprint('api', __name__, url_prefix='/api/v1')
@@ -191,7 +191,7 @@ def closings(month=None):
             if snapshot is not None:
                 snapshots[row['closing_id']] = snapshot
         return ok({'items': closing_balance_rows(rows, details),
-                   'details': [r for r in details if r['item_type'] not in (SNAPSHOT_TYPE, CLOSING_LOAN_TOTAL)],
+                   'details': [r for r in details if r['item_type'] not in (SNAPSHOT_TYPE, CLOSING_LOAN_TOTAL, CLOSING_ACCOUNT_DETAIL)],
                    'snapshots': snapshots})
     return ok(closing_balance_rows(data['monthly_closings'], data['closing_details']))
 

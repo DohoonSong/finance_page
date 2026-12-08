@@ -44,6 +44,21 @@ def records(values, fields):
     return [dict(zip(fields, row + [''] * (len(fields) - len(row)))) for row in values[1:] if row and row[0] != '']
 
 
+def card_deductions(gross, credit, debit, cash, special, rule_for):
+    remaining_threshold = gross * decimal(rule_for('card_threshold')['rate'])
+    amounts = {}
+    for key, amount in (('credit_card', credit), ('debit_card', debit),
+                        ('cash_receipt', cash), ('traditional_transit', special)):
+        eligible_amount = max(0, amount - remaining_threshold)
+        remaining_threshold = max(0, remaining_threshold - max(0, amount))
+        amounts[key] = eligible_amount * decimal(rule_for(key)['rate'])
+    subtotal = sum(amounts.values())
+    general = min(subtotal, decimal(rule_for('card_cap', gross)['base_krw']))
+    additional = min(subtotal - general, max(0, special) * decimal(rule_for('traditional_transit')['rate']),
+                     decimal(rule_for('card_additional_cap', gross)['base_krw']))
+    return {'general': general, 'additional': additional, 'total': general + additional}
+
+
 def calculate(payroll, activity, rules, inputs):
     by_key = defaultdict(list)
     for rule in rules:
@@ -82,28 +97,36 @@ def calculate(payroll, activity, rules, inputs):
     earned_deduction = min(decimal(rule_for('earned_income_deduction', gross)['limit_krw']),
                            band('earned_income_deduction', gross))
     earned = gross - earned_deduction
-    personal = decimal(rule_for('personal_deduction')['base_krw']) * entered('기본공제 인원', 1)
+    personal_unit = decimal(rule_for('personal_deduction')['base_krw'])
+    people = entered('기본공제 인원', 1)
+    if people < 1 or people != whole(people):
+        raise AppError('기본공제 인원은 본인 포함 1명 이상의 정수로 입력하세요.', 422, 'tax_people')
+    personal = personal_unit * people
     personal_extra = entered('추가 인적공제')
-    social = sum(payroll_sum(field) for field in DEDUCTIONS[:6])
+    insurance_paid = {
+        'national_pension': payroll_sum('national_pension'),
+        'health_insurance': payroll_sum('health_insurance') + payroll_sum('health_adjustment'),
+        'long_term_care': payroll_sum('long_term_care') + payroll_sum('care_adjustment'),
+        'employment_insurance': payroll_sum('employment_insurance'),
+    }
+    social = sum(insurance_paid.values())
     housing = rule_for('housing_savings')
     housing_paid = entered('주택마련저축 공제 기초 입력')
     housing_deduction = (min(housing_paid, decimal(housing['limit_krw'])) * decimal(housing['rate'])
                          if gross <= decimal(housing['upper_krw']) else Decimal(0))
     lease = rule_for('lease_repayment')
-    lease_deduction = activity_sum('lease_interest', 'lease_prepayment') * decimal(lease['rate'])
+    lease_interest = activity_sum('lease_interest')
+    lease_prepayment = activity_sum('lease_prepayment')
+    lease_deduction = (lease_interest + lease_prepayment) * decimal(lease['rate'])
     lease_limit = decimal(lease['limit_krw'])
     lease_deduction = min(lease_deduction, lease_limit)
     housing_deduction = min(housing_deduction, lease_limit - lease_deduction)
     adjusted = earned - personal - personal_extra - social - lease_deduction
 
-    threshold = gross * rate('card_threshold')
-    credit_spending = activity_sum('shinhan_credit', 'samsung_credit', 'shinhan_welfare')
-    credit_deduction = max(0, credit_spending - threshold) * rate('credit_card')
-    debit_deduction = max(0, activity_sum('shinhan_debit') - max(0, threshold - credit_spending)) * rate('debit_card')
-    card = min(decimal(rule_for('card_cap', gross)['base_krw']),
-               credit_deduction + debit_deduction + entered('현금 사용액') * rate('cash_receipt'))
-    card += (entered('전통시장 사용액') + activity_sum('transit')) * rate('traditional_transit')
-    other_deductions = housing_deduction + card + entered('벤처기업출자 공제')
+    card = card_deductions(gross, activity_sum('shinhan_credit', 'samsung_credit', 'shinhan_welfare'),
+                           activity_sum('shinhan_debit'), entered('현금 사용액'),
+                           entered('전통시장 사용액') + activity_sum('transit'), rule_for)
+    other_deductions = housing_deduction + card['total'] + entered('벤처기업출자 공제')
     deduction_excess = entered('소득공제 종합한도초과액')
     tax_base = max(0, whole(adjusted - other_deductions + deduction_excess))
     calculated = whole(band('income_tax', tax_base))
@@ -134,7 +157,11 @@ def calculate(payroll, activity, rules, inputs):
                 personal_deduction=whole(personal), personal_extra=whole(personal_extra), social_deduction=whole(social),
                 lease_deduction=whole(lease_deduction), housing_deduction=whole(housing_deduction),
                 other_deductions=whole(other_deductions), deduction_excess=whole(deduction_excess),
-                adjusted_income=whole(adjusted), card_deduction=whole(card), tax_base=tax_base,
+                adjusted_income=whole(adjusted), card_deduction=whole(card['total']), tax_base=tax_base,
+                personal_unit=whole(personal_unit), personal_count=whole(people),
+                insurance_breakdown={key: whole(value) for key, value in insurance_paid.items()},
+                lease_interest=whole(lease_interest), lease_prepayment=whole(lease_prepayment),
+                card_general=whole(card['general']), card_additional=whole(card['additional']),
                 calculated_tax=calculated, tax_reduction=whole(reduction), credits=whole(credits), decided_tax=due, local_tax=local_due,
                 prepaid_tax=whole(paid + local_paid), special_paid=whole(special_paid), refund=refund)
 

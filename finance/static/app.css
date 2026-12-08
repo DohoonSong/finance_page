@@ -279,3 +279,9 @@ input.expense-event-checkbox, .expense-event-toggle input {
 .tax-rule > summary, .tax-month > summary { cursor: pointer; }
 .tax-month > button { margin: .5rem 0; }
 .tax-edit-row { grid-column: 1 / -1; }
+
+.tax-rule-children { padding-left: 1rem; }
+.tax-amount-details { margin: .45rem 0 .1rem 1rem; }
+.tax-amount-details div { display: flex; gap: .7rem; justify-content: space-between; }
+.tax-amount-details dd { margin: 0; }
+.tax-estimate summary { cursor: pointer; }

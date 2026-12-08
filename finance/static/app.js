@@ -721,21 +721,62 @@ const taxRuleLabels={
  earned_income_deduction:'근로소득공제', income_tax:'과세표준별 세율', personal_deduction:'기본공제',
  housing_savings:'주택마련저축', lease_repayment:'임차원리금상환 및 합산 한도', local_income_tax:'지방소득세',
  card_threshold:'카드 공제 기준', credit_card:'신용카드', debit_card:'체크카드', cash_receipt:'현금 사용',
- traditional_transit:'전통시장·교통', card_cap:'카드 일반공제 한도', earned_credit_low:'근로소득세액공제',
+ traditional_transit:'전통시장·대중교통', card_cap:'총급여별 일반공제 한도', card_additional_cap:'총급여별 추가공제 한도', earned_credit_low:'근로소득세액공제',
  earned_credit_high:'근로소득세액공제', earned_credit_cap:'근로소득세액공제 한도',
  pension_credit:'연금계좌', education_credit:'교육비', donation_credit:'기부금',
  insurance_credit:'보험료', medical_credit:'의료비', rent_credit:'월세액',
 };
-function taxRuleGroups(rules) {
+const taxRuleBasis={
+ earned_income_deduction:'총급여 구간과 구간별 초과액', income_tax:'과세표준 구간과 구간별 초과액',
+ personal_deduction:'본인과 공제 대상 가족 인원', housing_savings:'총급여로 자격 판단 · 적격 저축 납입액에 적용',
+ lease_repayment:'적격 전세이자 + 전세중도상환', local_income_tax:'결정 소득세 대비',
+ card_threshold:'총급여 대비 최저사용금액', credit_card:'최저사용금액 배분 후 적격 신용카드 사용액',
+ debit_card:'최저사용금액 배분 후 적격 체크카드 사용액', cash_receipt:'최저사용금액 배분 후 적격 현금영수증 금액',
+ traditional_transit:'적격 전통시장·대중교통 사용액', card_cap:'총급여 구간별 한도',
+ card_additional_cap:'총급여 구간별 한도', earned_credit_low:'산출세액 구간', earned_credit_high:'산출세액 구간',
+ earned_credit_cap:'총급여 구간별 상한', pension_credit:'총급여로 세율 구간 결정 · 적격 연금계좌 납입액에 적용',
+ education_credit:'적격 교육비 지출액', donation_credit:'적격 기부금 · 근로소득액으로 한도 계산',
+ insurance_credit:'적격 보장성 보험료', medical_credit:'총급여 기준 문턱을 넘는 적격 의료비',
+ rent_credit:'적격 월세액',
+};
+function personalDeductionCases(unit,count) {
+ const counts=[1,2,3,4,5,6];
+ if (count>6) counts.push(count);
+ return table(counts.map(n=>({item:`${n}인${n===count?' (현재 적용)':''}`,amount:n*unit})),['item','amount'])
+  +'<p class="caption">본인을 포함한 공제 대상 인원입니다. 추가 인적공제와 가족별 자격은 별도로 적용합니다.</p>';
+}
+function taxRuleGroups(rules,summary) {
  if (!rules.length) return '<p class="caption">이 귀속연도의 기준이 등록되지 않았습니다.</p>';
- const groups=new Map();
+ const general=['card_cap','card_threshold','credit_card','debit_card','cash_receipt'];
+ const extra=['card_additional_cap','traditional_transit'];
+ const children=new Map();
  for (const rule of rules) {
   const label=taxRuleLabels[rule.rule_key] || rule.rule_key;
-  if (!groups.has(label)) groups.set(label,[]);
-  groups.get(label).push(rule);
+  if (!children.has(label)) children.set(label,[]);
+  children.get(label).push(rule);
  }
- return [...groups].map(([label,entries])=>`<details class="actual-table tax-rule">
-  <summary>${esc(label)}</summary>${taxRuleTable(entries)}</details>`).join('');
+ const section=(label,entries)=>{
+  const rule=entries[0];
+  const cases=rule.rule_key==='personal_deduction'?personalDeductionCases(Number(rule.base_krw),summary?.personal_count):'';
+  const basis=taxRuleBasis[rule.rule_key];
+  return `<details class="actual-table tax-rule"><summary>${esc(label)}${basis?` <small>· ${esc(basis)}</small>`:''}</summary>
+   ${taxRuleTable(entries)}${cases}</details>`;
+ };
+ const groups=[];
+ for (const [label,entries] of children) {
+  const key=entries[0].rule_key;
+  const keys=general.includes(key)?general:extra.includes(key)?extra:null;
+  if (!keys) {
+   groups.push(section(label,entries));
+   continue;
+  }
+  if (key!==keys[0]) continue;
+  const heading=keys===general?'카드 일반공제 한도 · 총급여 구간':'카드 추가공제 · 일반한도 초과분';
+  const body=keys.map(key=>children.get(taxRuleLabels[key])).filter(Boolean)
+   .map(items=>section(taxRuleLabels[items[0].rule_key],items)).join('');
+  groups.push(`<details class="actual-table tax-rule"><summary>${heading}</summary><div class="tax-rule-children">${body}</div></details>`);
+ }
+ return groups.join('');
 }
 function taxRuleTable(rules) {
  const won=value=>value==null || value===''?'—':money(value);
@@ -752,6 +793,20 @@ const taxActivityFields=Object.keys(taxLabels).slice(Object.keys(taxLabels).inde
 const taxPayrollFields=Object.keys(taxLabels).filter(key=>!taxActivityFields.includes(key));
 const taxPayrollInputs=taxPayrollFields.filter(key=>!['payment_label','gross_pay','total_deductions','net_pay'].includes(key));
 const primaryTaxSteps=new Set(['gross_pay','earned_income','adjusted_income','tax_base','calculated_tax','credits','decided_tax','refund']);
+function taxEstimateLabel(key,label,summary) {
+ const insurance=summary.insurance_breakdown || {};
+ const breakdowns={
+  social_deduction:[['국민연금',insurance.national_pension],['건강보험 (건보정산 포함)',insurance.health_insurance],
+   ['장기요양보험 (요양정산 포함)',insurance.long_term_care],['고용보험',insurance.employment_insurance]],
+  lease_deduction:[['전세이자',summary.lease_interest],['전세중도상환',summary.lease_prepayment],
+   ['합산 원리금',summary.lease_interest+summary.lease_prepayment]],
+  card_deduction:[['일반공제',summary.card_general],['추가공제',summary.card_additional]],
+ };
+ const rows=breakdowns[key];
+ if (!rows) return key==='personal_deduction'?`${label} · ${summary.personal_count}인`:label;
+ return `<details><summary>${label}</summary><dl class="tax-amount-details">
+  ${rows.map(([name,amount])=>`<div><dt>${name}</dt><dd>${money(amount)}</dd></div>`).join('')}</dl></details>`;
+}
 function taxPage(data, selectedMonth) {
  const {year,payroll,activity,rules,summary,annual_inputs_available,database_url,method_url}=data;
  const regularMonths=new Set(payroll.filter(row=>row.payment_type==='regular').map(row=>row.month));
@@ -768,7 +823,7 @@ function taxPage(data, selectedMonth) {
  const estimate=summary?`<div class="table-wrap"><table class="tax-estimate">
   <thead><tr><th scope="col">항목</th><th scope="col">금액</th></tr></thead>
   <tbody>${steps.map(([key,item])=>`<tr class="${primaryTaxSteps.has(key)?'tax-primary-step':''}">
-   <th scope="row">${item}</th><td>${money(summary[key])}</td></tr>`).join('')}</tbody></table></div>`
+   <th scope="row">${taxEstimateLabel(key,item,summary)}</th><td>${money(summary[key])}</td></tr>`).join('')}</tbody></table></div>`
   :'<p class="caption">이 귀속연도의 급여와 세율 기준이 모두 있어야 계산할 수 있습니다.</p>';
  const months=Array.from({length:12},(_,index)=>year+'-'+String(index+1).padStart(2,'0'));
  const monthly=months.map((month,index)=>{
@@ -783,8 +838,8 @@ function taxPage(data, selectedMonth) {
   ?`<a href="${esc(method_url)}" target="_blank" rel="noopener noreferrer">국세청 계산 순서</a>`:'',
   `정기급여 ${regularMonths.size}/12개월 입력 · ${annual_inputs_available?'연간 입력 반영':'연간 추가 공제 입력 없음'} · 양수는 환급, 음수는 추가 납부입니다. 지출 공제의 자격은 별도로 확인해야 합니다.`)
   +panel('월별 급여명세',monthly)
-  +panel('공제·세율 기준',taxRuleGroups(rules),database_url
-   ?`<a href="${esc(database_url)}" target="_blank" rel="noopener noreferrer">Google Sheets에서 기준 관리</a>`:'','선택한 귀속연도의 Google Sheets 기준으로 계산합니다. 일부 세액공제와 카드 공제는 원본의 추정 방식을 사용합니다.');
+  +panel('공제·세율 기준',taxRuleGroups(rules,summary),database_url
+   ?`<a href="${esc(database_url)}" target="_blank" rel="noopener noreferrer">Google Sheets에서 기준 관리</a>`:'','선택한 귀속연도의 Google Sheets 기준으로 계산합니다. 카드 추가공제는 현재 입력된 전통시장과 대중교통을 사용합니다. 문화체육 사용액과 자녀에 따른 일반한도 가산은 반영하지 않습니다.');
 }
 function openTaxMonth(month) {
  const payroll=taxView.payroll.filter(row=>row.month===month);

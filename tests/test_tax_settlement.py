@@ -32,3 +32,25 @@ def test_month_edit_preserves_payroll_formulas_and_adds_missing_reference_row():
     assert existing_payroll[0]['start'] == {'sheetId': 1, 'rowIndex': 1, 'columnIndex': 4}
     assert existing_payroll[0]['rows'][0]['values'][0]['userEnteredValue'] == {'numberValue': 150}
     assert len(requests) == 4
+
+
+def test_card_additional_deduction_only_applies_after_general_limit():
+    from decimal import Decimal
+
+    from finance.tax_settlement import card_deductions
+
+    rates = {'card_threshold': '0.25', 'credit_card': '0.15', 'debit_card': '0.30',
+             'cash_receipt': '0.30', 'traditional_transit': '0.40'}
+
+    def rule_for(key, gross=None):
+        if key in rates:
+            return {'rate': rates[key]}
+        return {'base_krw': 3_000_000 if gross <= 70_000_000 else 2_000_000}
+
+    assert card_deductions(Decimal(60_000_000), 15_000_000, 0, 0, 1_000_000, rule_for) == {
+        'general': 400_000, 'additional': 0, 'total': 400_000,
+    }
+    assert card_deductions(Decimal(60_000_000), 35_000_000, 0, 0, 2_000_000, rule_for) == {
+        'general': 3_000_000, 'additional': 800_000, 'total': 3_800_000,
+    }
+    assert card_deductions(Decimal(60_000_000), 0, 0, 0, 12_000_000, rule_for)['total'] == 0

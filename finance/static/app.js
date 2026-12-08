@@ -793,7 +793,25 @@ const taxActivityFields=Object.keys(taxLabels).slice(Object.keys(taxLabels).inde
 const taxPayrollFields=Object.keys(taxLabels).filter(key=>!taxActivityFields.includes(key));
 const taxPayrollInputs=taxPayrollFields.filter(key=>!['payment_label','gross_pay','total_deductions','net_pay'].includes(key));
 const primaryTaxSteps=new Set(['gross_pay','earned_income','adjusted_income','tax_base','calculated_tax','credits','decided_tax','refund']);
+function taxCardEstimate(summary) {
+ const card=summary.card_breakdown;
+ const general=[
+  ['신용카드 공제액',card.credit_card],['체크카드 공제액',card.debit_card],
+  ['현금영수증 공제액',card.cash_receipt],['위 세 항목 소계',card.ordinary_subtotal],
+  ['일반 한도 안에서 반영된 전통시장·대중교통 공제액',card.special_in_general],
+  ['적용 일반 한도',card.general_limit],
+ ];
+ return `<details><summary>카드 등 소득공제</summary><div class="tax-rule-children">
+  <details><summary>일반공제 ${money(summary.card_general)}</summary>
+   <dl class="tax-amount-details">${general.map(([name,amount])=>`<div><dt>${name}</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>
+   <p class="caption">결제수단별 공제액은 총급여 25% 기준을 적용한 후, 일반 한도를 적용하기 전의 금액입니다. 원 미만 절사 때문에 표시 금액의 합이 소계와 소폭 다를 수 있습니다.</p>
+  </details>
+  <details><summary>추가공제 ${money(summary.card_additional)}</summary>
+   <p class="caption">일반 한도를 초과한 금액 중 법정 추가 한도에 따라 적용된 전통시장·대중교통 공제액입니다.</p>
+  </details></div></details>`;
+}
 function taxEstimateLabel(key,label,summary) {
+ if (key==='card_deduction' && summary.card_breakdown) return taxCardEstimate(summary);
  const insurance=summary.insurance_breakdown || {};
  const breakdowns={
   social_deduction:[['국민연금',insurance.national_pension],['건강보험 (건보정산 포함)',insurance.health_insurance],

@@ -53,10 +53,14 @@ def card_deductions(gross, credit, debit, cash, special, rule_for):
         remaining_threshold = max(0, remaining_threshold - max(0, amount))
         amounts[key] = eligible_amount * decimal(rule_for(key)['rate'])
     subtotal = sum(amounts.values())
-    general = min(subtotal, decimal(rule_for('card_cap', gross)['base_krw']))
+    general_limit = decimal(rule_for('card_cap', gross)['base_krw'])
+    general = min(subtotal, general_limit)
     additional = min(subtotal - general, max(0, special) * decimal(rule_for('traditional_transit')['rate']),
                      decimal(rule_for('card_additional_cap', gross)['base_krw']))
-    return {'general': general, 'additional': additional, 'total': general + additional}
+    ordinary = sum(amounts[key] for key in ('credit_card', 'debit_card', 'cash_receipt'))
+    return {'general': general, 'additional': additional, 'total': general + additional,
+            'general_limit': general_limit, 'ordinary_subtotal': ordinary,
+            'special_in_general': max(0, general - ordinary), **amounts}
 
 
 def calculate(payroll, activity, rules, inputs):
@@ -162,6 +166,8 @@ def calculate(payroll, activity, rules, inputs):
                 insurance_breakdown={key: whole(value) for key, value in insurance_paid.items()},
                 lease_interest=whole(lease_interest), lease_prepayment=whole(lease_prepayment),
                 card_general=whole(card['general']), card_additional=whole(card['additional']),
+                card_breakdown={key: whole(card[key]) for key in (
+                    'credit_card', 'debit_card', 'cash_receipt', 'ordinary_subtotal', 'general_limit', 'special_in_general')},
                 calculated_tax=calculated, tax_reduction=whole(reduction), credits=whole(credits), decided_tax=due, local_tax=local_due,
                 prepaid_tax=whole(paid + local_paid), special_paid=whole(special_paid), refund=refund)
 

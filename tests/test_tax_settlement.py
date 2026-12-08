@@ -45,12 +45,16 @@ def test_card_additional_deduction_only_applies_after_general_limit():
     def rule_for(key, gross=None):
         if key in rates:
             return {'rate': rates[key]}
-        return {'base_krw': 3_000_000 if gross <= 70_000_000 else 2_000_000}
+        return {'base_krw': 3_000_000 if gross <= 70_000_000 else (2_500_000 if key == 'card_cap' else 2_000_000)}
 
-    assert card_deductions(Decimal(60_000_000), 15_000_000, 0, 0, 1_000_000, rule_for) == {
-        'general': 400_000, 'additional': 0, 'total': 400_000,
-    }
-    assert card_deductions(Decimal(60_000_000), 35_000_000, 0, 0, 2_000_000, rule_for) == {
-        'general': 3_000_000, 'additional': 800_000, 'total': 3_800_000,
-    }
+    below_limit = card_deductions(Decimal(60_000_000), 15_000_000, 0, 0, 1_000_000, rule_for)
+    assert (below_limit['general'], below_limit['additional'], below_limit['total']) == (400_000, 0, 400_000)
+    assert below_limit['special_in_general'] == 400_000
+
+    above_limit = card_deductions(Decimal(60_000_000), 35_000_000, 0, 0, 2_000_000, rule_for)
+    assert (above_limit['general'], above_limit['additional'], above_limit['total']) == (3_000_000, 800_000, 3_800_000)
+    mixed = card_deductions(Decimal(80_000_000), 21_000_000, 2_000_000, 1_000_000, 500_000, rule_for)
+    assert [mixed[key] for key in ('credit_card', 'debit_card', 'cash_receipt', 'ordinary_subtotal')] == [
+        150_000, 600_000, 300_000, 1_050_000]
+    assert mixed['general_limit'] == 2_500_000
     assert card_deductions(Decimal(60_000_000), 0, 0, 0, 12_000_000, rule_for)['total'] == 0

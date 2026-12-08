@@ -270,7 +270,22 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
  .topbar .badge { display: none; }
 }
 
-.tax-estimate tbody th { font: inherit; }
+.tax-estimate tbody th {
+ font: inherit;
+ white-space: normal;
+ overflow-wrap: anywhere;
+}
+.tax-estimate th, .tax-estimate td {
+ padding-inline: clamp(.375rem, 2vw, .75rem);
+}
+.tax-estimate tbody th .caption {
+ max-inline-size: 58ch;
+ max-inline-size: min(100%, 36ic);
+ line-height: 1.55;
+}
+.tax-estimate .tax-rule-children { padding-inline-start: clamp(.25rem, 2vw, 1rem); }
+.tax-estimate .tax-amount-details { margin-inline-start: clamp(.25rem, 2vw, 1rem); }
+.tax-estimate .tax-amount-details dd { flex-shrink: 0; white-space: nowrap; }
 .tax-estimate .tax-primary-step > * {
  background: var(--soft);
  color: var(--ink);

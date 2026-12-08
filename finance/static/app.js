@@ -711,6 +711,7 @@ const taxLabels = {
  shinhan_debit:'신한체크', transit:'교통비', shinhan_points:'신한포인트', samsung_discount:'삼성할인',
  transit_discount:'교통비할인', k_pass:'K패스', hyundai_department:'현대백화점',
  lease_interest:'전세이자', lease_prepayment:'전세중도상환',
+ cash_receipts:'현금영수증', traditional_market:'전통시장', culture_spending:'문화체육',
 };
 function taxTable(rows, fields) {
  return `<div class="table-wrap"><table><thead><tr>${fields.map(key=>`<th scope="col">${taxLabels[key]}</th>`).join('')}</tr></thead>
@@ -721,7 +722,7 @@ const taxRuleLabels={
  earned_income_deduction:'근로소득공제', income_tax:'과세표준별 세율', personal_deduction:'기본공제',
  housing_savings:'주택마련저축', lease_repayment:'임차원리금상환 및 합산 한도', local_income_tax:'지방소득세',
  card_threshold:'카드 공제 기준', credit_card:'신용카드', debit_card:'체크카드', cash_receipt:'현금 사용',
- traditional_transit:'전통시장·대중교통', card_cap:'총급여별 일반공제 한도', card_additional_cap:'총급여별 추가공제 한도', earned_credit_low:'근로소득세액공제',
+ traditional_transit:'전통시장·대중교통', culture_spending:'문화체육', card_cap:'총급여별 일반공제 한도', card_additional_cap:'총급여별 추가공제 한도', earned_credit_low:'근로소득세액공제',
  earned_credit_high:'근로소득세액공제', earned_credit_cap:'근로소득세액공제 한도',
  pension_credit:'연금계좌', education_credit:'교육비', donation_credit:'기부금',
  insurance_credit:'보험료', medical_credit:'의료비', rent_credit:'월세액',
@@ -732,7 +733,7 @@ const taxRuleBasis={
  lease_repayment:'적격 전세이자 + 전세중도상환', local_income_tax:'결정 소득세 대비',
  card_threshold:'총급여 대비 최저사용금액', credit_card:'최저사용금액 배분 후 적격 신용카드 사용액',
  debit_card:'최저사용금액 배분 후 적격 체크카드 사용액', cash_receipt:'최저사용금액 배분 후 적격 현금영수증 금액',
- traditional_transit:'적격 전통시장·대중교통 사용액', card_cap:'총급여 구간별 한도',
+ traditional_transit:'적격 전통시장·대중교통 사용액', culture_spending:'총급여로 자격 판단 · 적격 문화체육 사용액', card_cap:'총급여 구간별 한도',
  card_additional_cap:'총급여 구간별 한도', earned_credit_low:'산출세액 구간', earned_credit_high:'산출세액 구간',
  earned_credit_cap:'총급여 구간별 상한', pension_credit:'총급여로 세율 구간 결정 · 적격 연금계좌 납입액에 적용',
  education_credit:'적격 교육비 지출액', donation_credit:'적격 기부금 · 근로소득액으로 한도 계산',
@@ -748,7 +749,7 @@ function personalDeductionCases(unit,count) {
 function taxRuleGroups(rules,summary) {
  if (!rules.length) return '<p class="caption">이 귀속연도의 기준이 등록되지 않았습니다.</p>';
  const general=['card_cap','card_threshold','credit_card','debit_card','cash_receipt'];
- const extra=['card_additional_cap','traditional_transit'];
+ const extra=['card_additional_cap','traditional_transit','culture_spending'];
  const children=new Map();
  for (const rule of rules) {
   const label=taxRuleLabels[rule.rule_key] || rule.rule_key;
@@ -805,16 +806,18 @@ function taxCardEstimate(summary) {
  const general=[
   ['신용카드 공제액',card.credit_card],['체크카드 공제액',card.debit_card],
   ['현금영수증 공제액',card.cash_receipt],['위 세 항목 소계',card.ordinary_subtotal],
-  ['일반 한도 안에서 반영된 전통시장·대중교통 공제액',card.special_in_general],
+  ['일반 한도 안에서 반영된 전통시장·대중교통·문화체육 공제액',card.special_in_general],
   ['적용 일반 한도',card.general_limit],
  ];
+ const special=[['전통시장',card.traditional_market],['대중교통',card.public_transit],['문화체육',card.culture_spending]];
  return `<details><summary>카드 등 소득공제</summary><div class="tax-rule-children">
   <details><summary>일반공제 ${money(summary.card_general)}</summary>
    <dl class="tax-amount-details">${general.map(([name,amount])=>`<div><dt>${name}</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>
    <p class="caption">결제수단별 공제액은 총급여 25% 기준을 적용한 후, 일반 한도를 적용하기 전의 금액입니다. 원 미만 절사 때문에 표시 금액의 합이 소계와 소폭 다를 수 있습니다.</p>
   </details>
   <details><summary>추가공제 ${money(summary.card_additional)}</summary>
-   <p class="caption">일반 한도를 초과한 금액 중 법정 추가 한도에 따라 적용된 전통시장·대중교통 공제액입니다.</p>
+   <dl class="tax-amount-details">${special.map(([name,amount])=>`<div><dt>${name} 공제액</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>
+   <p class="caption">항목별 공제액은 한도 적용 전입니다. 추가공제 합계에는 일반 한도 초과분과 추가 한도를 적용합니다.</p>
   </details></div></details>`;
 }
 function taxEstimateLabel(key,label,summary) {
@@ -892,7 +895,7 @@ function taxPage(data, selectedMonth) {
   `정기급여 ${regularMonths.size}/12개월 입력 · ${annual_inputs_available?'연간 입력 반영':'연간 추가 공제 입력 없음'} · 양수는 환급, 음수는 추가 납부입니다. 지출 공제의 자격은 별도로 확인해야 합니다.`)
   +panel('월별 급여명세',taxReferenceSummary(activity,summary)+monthly)
   +panel('공제·세율 기준',taxRuleGroups(rules,summary),database_url
-   ?`<a href="${esc(database_url)}" target="_blank" rel="noopener noreferrer">Google Sheets에서 기준 관리</a>`:'','선택한 귀속연도의 Google Sheets 기준으로 계산합니다. 굵은 행은 이번 계산에 적용한 기준입니다. 카드 추가공제는 현재 입력된 전통시장과 대중교통을 사용합니다. 문화체육 사용액과 자녀에 따른 일반한도 가산은 반영하지 않습니다.');
+   ?`<a href="${esc(database_url)}" target="_blank" rel="noopener noreferrer">Google Sheets에서 기준 관리</a>`:'','선택한 귀속연도의 Google Sheets 기준으로 계산합니다. 굵은 행은 이번 계산에 적용한 기준입니다. 카드 추가공제는 전통시장·대중교통과 총급여 요건을 충족한 문화체육 사용액을 반영합니다. 자녀에 따른 일반한도 가산은 반영하지 않습니다.');
 }
 function openTaxMonth(month,extra=false,extraRow=0) {
  const payments=taxView.payroll.filter(row=>row.month===month);
@@ -917,8 +920,9 @@ function openTaxMonth(month,extra=false,extraRow=0) {
  $('#editor').classList.remove('dividend-batch-dialog');
  $('#editor-title').textContent=month+(extra?(addingExtra?' 별도지급 추가':' 별도지급 수정'):' 급여·참고 항목 수정');
  $('#editor-error').textContent='';
- $('#editor-fields').innerHTML=rows.map(({row,fields,title},index)=>`<fieldset class="amount-batch-row tax-edit-row" data-tax-row="${index}">
+ $('#editor-fields').innerHTML=rows.map(({row,kind,fields,title},index)=>`<fieldset class="amount-batch-row tax-edit-row" data-tax-row="${index}">
   <legend>${esc(title)}</legend>
+  ${kind==='activity'?'<p class="caption">교통비에는 공제 대상 대중교통을 입력하세요. 전통시장·대중교통·문화체육으로 분류한 금액은 카드·현금영수증 사용액과 중복 입력하지 마세요. 월별 현금영수증 또는 전통시장 금액이 있으면 해당 항목의 연간 입력 대신 월별 합계를 적용합니다.</p>':''}
   ${addingExtra?'<label>별도지급 항목명<input name="payment_label" type="text" maxlength="100" required></label>':''}
   ${fields.map(key=>`<label>${taxLabels[key]}<input name="${key}" type="number" step="1" min="-9000000000000"
    max="9000000000000" value="${esc(row[key] ?? '')}"></label>`).join('')}</fieldset>`).join('');

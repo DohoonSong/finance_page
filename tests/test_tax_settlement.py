@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 from finance.schema import AppError
-from finance.tax_settlement import MONTH_FIELDS, PAYROLL_FIELDS, RULE_FIELDS, edit_tax_month, load_tax_year, row_version
+from finance.tax_settlement import LEGACY_MONTH_FIELDS, MONTH_FIELDS, PAYROLL_FIELDS, RULE_FIELDS, edit_tax_month, load_tax_year, row_version
 
 
 def test_month_edit_preserves_payroll_formulas_and_adds_missing_reference_row():
@@ -138,3 +138,51 @@ def test_payroll_edits_accept_only_the_payment_types_own_fields():
     with pytest.raises(AppError, match='원 단위'):
         edit_tax_month(book, '2026-11', [{'kind': 'activity', 'row': 0, 'values': {'taxi': 5000}}])
     book.batch_update.assert_not_called()
+
+
+def test_monthly_card_fields_extend_existing_sheet_without_overwriting_retired_taxi_column():
+    book = Mock()
+    legacy_header = [*LEGACY_MONTH_FIELDS, 'taxi']
+    legacy_row = [2026, '2026-11', '', '', '', '', 800, '', '', '', '', '', '', '', 'source', 900]
+    activity = [legacy_header, legacy_row]
+    book.values_batch_get.return_value = {'valueRanges': [
+        {'values': [PAYROLL_FIELDS]}, {'values': activity},
+        {'values': [['item', 'value']]}, {'values': [RULE_FIELDS]},
+    ]}
+    book.fetch_sheet_metadata.return_value = {'sheets': [
+        {'properties': {'title': 'tax_monthly_items', 'sheetId': 2,
+                        'gridProperties': {'rowCount': 500, 'columnCount': 16}}},
+    ]}
+
+    original = load_tax_year(book, '2026')['activity'][0]
+    assert original['cash_receipts'] is None and original['transit'] == 800
+    edit_tax_month(book, '2026-11', [{'kind': 'activity', 'row': 2, 'version': original['edit_version'],
+                                    'values': {'cash_receipts': 100, 'traditional_market': 200, 'culture_spending': 300}}])
+
+    grow, header, *updates = book.batch_update.call_args.args[0]['requests']
+    assert grow == {'appendDimension': {'sheetId': 2, 'dimension': 'COLUMNS', 'length': 3}}
+    assert header['updateCells']['start'] == {'sheetId': 2, 'rowIndex': 0, 'columnIndex': 16}
+    assert [record['updateCells']['start']['columnIndex'] for record in updates] == [16, 17, 18]
+    activity[:] = [[*legacy_header, *MONTH_FIELDS[16:]], [*legacy_row, 100, 200, 300]]
+    loaded = load_tax_year(book, '2026')['activity'][0]
+    assert (loaded['cash_receipts'], loaded['traditional_market'], loaded['culture_spending']) == (100, 200, 300)
+    assert loaded['transit'] == 800 and 'taxi' not in loaded
+
+
+def test_culture_and_public_transit_join_eligible_additional_deduction():
+    from decimal import Decimal
+
+    from finance.tax_settlement import card_deductions
+
+    def rule_for(key, gross=None):
+        if key in ('card_cap', 'card_additional_cap'):
+            return {'base_krw': 3_000_000}
+        return {'rate': {'card_threshold': '0.25', 'credit_card': '0.15', 'debit_card': '0.30',
+                         'cash_receipt': '0.30', 'traditional_transit': '0.40'}[key]}
+
+    result = card_deductions(Decimal(60_000_000), 34_000_000, 0, 0, 250_000, rule_for,
+                             transit=500_000, culture=1_000_000, culture_rate=Decimal('0.30'))
+    assert [result[key] for key in ('traditional_market', 'public_transit', 'culture_spending')] == [
+        100_000, 200_000, 300_000]
+    assert result['general'] == 3_000_000
+    assert result['additional'] == 450_000

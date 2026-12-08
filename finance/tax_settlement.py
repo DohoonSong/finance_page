@@ -12,14 +12,18 @@ PAYROLL_FIELDS = ('tax_year month payment_type payment_label base_salary overtim
                   'tax_free_meals national_pension health_insurance long_term_care health_adjustment '
                   'care_adjustment employment_insurance income_tax local_income_tax company_loan_deduction '
                   'total_deductions net_pay source_row note').split()
-MONTH_FIELDS = ('tax_year month shinhan_credit samsung_credit shinhan_welfare shinhan_debit transit shinhan_points '
+LEGACY_MONTH_FIELDS = ('tax_year month shinhan_credit samsung_credit shinhan_welfare shinhan_debit transit shinhan_points '
                 'samsung_discount transit_discount k_pass hyundai_department lease_interest lease_prepayment source_row').split()
+MONTH_CARD_FIELDS = ['cash_receipts', 'traditional_market', 'culture_spending']
+# Column P is reserved for the retired taxi field on existing workbooks.
+MONTH_FIELDS = [*LEGACY_MONTH_FIELDS, '', *MONTH_CARD_FIELDS]
+CARD_SOURCE = 'https://www.law.go.kr/법령/조세특례제한법/제126조의2'
 RULE_FIELDS = 'tax_year rule_key lower_krw upper_krw rate base_krw limit_krw source_url note'.split()
-RANGES = ("'tax_payroll'!A:V", "'tax_monthly_items'!A:O", "'tax_annual'!A:C", "'tax_rules'!A:I")
+RANGES = ("'tax_payroll'!A:V", "'tax_monthly_items'", "'tax_annual'!A:C", "'tax_rules'!A:I")
 DEDUCTIONS = PAYROLL_FIELDS[9:18]
 EDITABLE = {
     'payroll': ('tax_payroll', PAYROLL_FIELDS, [*PAYROLL_FIELDS[4:7], PAYROLL_FIELDS[8], *DEDUCTIONS]),
-    'activity': ('tax_monthly_items', MONTH_FIELDS, MONTH_FIELDS[2:-1]),
+    'activity': ('tax_monthly_items', MONTH_FIELDS, [*LEGACY_MONTH_FIELDS[2:-1], *MONTH_CARD_FIELDS]),
 }
 NTS_TAX_FLOW = 'https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?mi=6444&cntntsId=7870'
 
@@ -44,19 +48,27 @@ def records(values, fields):
     return [dict(zip(fields, row + [''] * (len(fields) - len(row)))) for row in values[1:] if row and row[0] != '']
 
 
-def card_deductions(gross, credit, debit, cash, special, rule_for):
+def card_deductions(gross, credit, debit, cash, special, rule_for, *, transit=0, culture=0, culture_rate=Decimal(0)):
     threshold = gross * decimal(rule_for('card_threshold')['rate'])
     remaining_threshold = threshold
+    special_rate = decimal(rule_for('traditional_transit')['rate'])
     amounts = {}
-    for key, amount in (('credit_card', credit), ('debit_card', debit),
-                        ('cash_receipt', cash), ('traditional_transit', special)):
+    for key, amount, rate in (
+        ('credit_card', credit, decimal(rule_for('credit_card')['rate'])),
+        ('debit_card', debit, decimal(rule_for('debit_card')['rate'])),
+        ('cash_receipt', cash, decimal(rule_for('cash_receipt')['rate'])),
+        ('culture_spending', culture, culture_rate),
+        ('traditional_market', special, special_rate),
+        ('public_transit', transit, special_rate),
+    ):
         eligible_amount = max(0, amount - remaining_threshold)
         remaining_threshold = max(0, remaining_threshold - max(0, amount))
-        amounts[key] = eligible_amount * decimal(rule_for(key)['rate'])
+        amounts[key] = eligible_amount * rate
     subtotal = sum(amounts.values())
     general_limit = decimal(rule_for('card_cap', gross)['base_krw'])
     general = min(subtotal, general_limit)
-    additional = min(subtotal - general, max(0, special) * decimal(rule_for('traditional_transit')['rate']),
+    special_limit = (max(0, special) + max(0, transit)) * special_rate + max(0, culture) * culture_rate
+    additional = min(subtotal - general, special_limit,
                      decimal(rule_for('card_additional_cap', gross)['base_krw']))
     ordinary = sum(amounts[key] for key in ('credit_card', 'debit_card', 'cash_receipt'))
     return {'general': general, 'additional': additional, 'total': general + additional,
@@ -135,9 +147,21 @@ def calculate(payroll, activity, rules, inputs, applied=None):
     housing_deduction = min(housing_deduction, lease_limit - lease_deduction)
     adjusted = earned - personal - personal_extra - social - lease_deduction
 
+    def monthly_or_annual(field, annual_label):
+        if any(row.get(field) not in ('', None) for row in activity):
+            return activity_sum(field)
+        return entered(annual_label)
+
+    culture_rule = rule_for('culture_spending', track=False) if by_key['culture_spending'] else None
+    culture_allowed = culture_rule and gross <= decimal(culture_rule['upper_krw'])
+    if culture_allowed:
+        use_rule(culture_rule, True)
     card = card_deductions(gross, activity_sum('shinhan_credit', 'samsung_credit', 'shinhan_welfare'),
-                           activity_sum('shinhan_debit'), entered('현금 사용액'),
-                           entered('전통시장 사용액') + activity_sum('transit'), rule_for)
+                           activity_sum('shinhan_debit'), monthly_or_annual('cash_receipts', '현금 사용액'),
+                           monthly_or_annual('traditional_market', '전통시장 사용액'), rule_for,
+                           transit=activity_sum('transit'),
+                           culture=activity_sum('culture_spending') if culture_allowed else 0,
+                           culture_rate=decimal(culture_rule['rate']) if culture_allowed else Decimal(0))
     other_deductions = housing_deduction + card['total'] + entered('벤처기업출자 공제')
     deduction_excess = entered('소득공제 종합한도초과액')
     tax_base = max(0, whole(adjusted - other_deductions + deduction_excess))
@@ -180,7 +204,8 @@ def calculate(payroll, activity, rules, inputs, applied=None):
                 lease_interest=whole(lease_interest), lease_prepayment=whole(lease_prepayment),
                 card_general=whole(card['general']), card_additional=whole(card['additional']),
                 card_breakdown={key: whole(card[key]) for key in (
-                    'credit_card', 'debit_card', 'cash_receipt', 'ordinary_subtotal', 'general_limit', 'special_in_general')},
+                    'credit_card', 'debit_card', 'cash_receipt', 'ordinary_subtotal', 'general_limit', 'special_in_general',
+                    'traditional_market', 'public_transit', 'culture_spending')},
                 calculated_tax=calculated, tax_reduction=whole(reduction), credits=whole(credits),
                 credit_breakdown={key: whole(value) for key, value in credit_breakdown.items()},
                 decided_tax=due, local_tax=local_due,
@@ -206,14 +231,21 @@ def load_tax_year(book, year):
     rules = records(source[3], RULE_FIELDS)
     payroll, activity, rules = [[row for row in rows if str(row['tax_year']) == year]
                                 for rows in (payroll, activity, rules)]
+    if year == '2026' and rules and not any(rule['rule_key'] == 'culture_spending' for rule in rules):
+        rules.append(dict(zip(RULE_FIELDS, [
+            2026, 'culture_spending', 0, 70_000_000, '0.30', '', '', CARD_SOURCE,
+            '총급여 7천만 원 이하의 적격 문화체육 사용액',
+        ])))
     for row in payroll:
         row['gross_pay'] = whole(sum(decimal(row[key]) for key in PAYROLL_FIELDS[4:7]))
         row['total_deductions'] = whole(sum(decimal(row[key]) for key in DEDUCTIONS))
         row['net_pay'] = whole(row['gross_pay'] + decimal(row['tax_free_meals']) - row['total_deductions'])
     for row in payroll + activity:
         for key, value in row.items():
-            if key not in ('tax_year', 'month', 'payment_type', 'payment_label', 'source_row', 'note', 'edit_row', 'edit_version'):
+            if key not in ('', 'tax_year', 'month', 'payment_type', 'payment_label', 'source_row', 'note', 'edit_row', 'edit_version'):
                 row[key] = whole(decimal(value)) if value not in (None, '') else None
+    for row in activity:
+        row.pop('')
     annual = {row[0]: row[1] for row in source[2][1:] if len(row) > 1}
     annual = annual if str(annual.get('귀속 연도')) == year else {}
     applied = set()
@@ -228,24 +260,30 @@ def load_tax_year(book, year):
 
 def indexed_tax_rows(values, kind):
     fields = EDITABLE[kind][1]
-    if not values or values[0] != fields:
+    header = values[0] if values else []
+    if kind == 'activity' and len(header) > len(LEGACY_MONTH_FIELDS) and header[len(LEGACY_MONTH_FIELDS)] == 'taxi':
+        header = [*header[:len(LEGACY_MONTH_FIELDS)], '', *header[len(LEGACY_MONTH_FIELDS) + 1:]]
+    legacy = kind == 'activity' and header in (LEGACY_MONTH_FIELDS, [*LEGACY_MONTH_FIELDS, ''])
+    if header != fields and not (
+            legacy and all(len(row) <= len(LEGACY_MONTH_FIELDS) + 1 for row in values[1:])):
         raise AppError('연말정산 DB의 탭과 헤더를 확인하세요.', 503, 'tax_schema')
     return {index: dict(zip(fields, row + [''] * (len(fields) - len(row))))
             for index, row in enumerate(values[1:], 2) if row and row[0] != ''}
 
 
 def row_version(row, fields):
-    return sha256(json.dumps([row.get(key, '') for key in fields], ensure_ascii=False).encode()).hexdigest()
+    return sha256(json.dumps([row.get(key, '') for key in fields if key], ensure_ascii=False).encode()).hexdigest()
 
 
 def edit_tax_month(book, month, changes, request_id=None):
     if not isinstance(changes, list) or not 1 <= len(changes) <= 50:
         raise AppError('수정할 급여 또는 참고 항목을 선택하세요.')
     source = dict(zip(EDITABLE, read_tax_ranges(book, RANGES[:2])))
-    metadata = book.fetch_sheet_metadata(params={'fields': 'sheets(properties(sheetId,title,gridProperties(rowCount)))'})
+    metadata = book.fetch_sheet_metadata(params={'fields': 'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))'})
     tabs = {entry['properties']['title']: entry['properties'] for entry in metadata['sheets']}
     writes, extensions = [], {}
     seen = set()
+    card_header = []
     for change in changes:
         if not isinstance(change, dict):
             raise AppError('연말정산 입력을 확인하세요.')
@@ -306,6 +344,18 @@ def edit_tax_month(book, month, changes, request_id=None):
         sheet_id = sheet['sheetId']
         if index > sheet['gridProperties']['rowCount']:
             extensions[sheet_id] = index - sheet['gridProperties']['rowCount']
+        if kind == 'activity' and values.keys() & set(MONTH_CARD_FIELDS) and (
+                len(source[kind][0]) < len(MONTH_FIELDS)) and not card_header:
+            grid_width = sheet['gridProperties']['columnCount']
+            if grid_width < len(MONTH_FIELDS):
+                card_header.append({'appendDimension': {
+                    'sheetId': sheet_id, 'dimension': 'COLUMNS', 'length': len(MONTH_FIELDS) - grid_width,
+                }})
+            card_header.append({'updateCells': {
+                'start': {'sheetId': sheet_id, 'rowIndex': 0, 'columnIndex': len(LEGACY_MONTH_FIELDS) + 1},
+                'rows': [{'values': [{'userEnteredValue': {'stringValue': key}} for key in MONTH_CARD_FIELDS]}],
+                'fields': 'userEnteredValue',
+            }})
         for key, value in values.items():
             cell = ({'numberValue': value} if type(value) is int else
                     {'formulaValue' if key in ('gross_pay', 'total_deductions', 'net_pay') else 'stringValue': value})
@@ -317,4 +367,4 @@ def edit_tax_month(book, month, changes, request_id=None):
     if writes:
         grow = [{'appendDimension': {'sheetId': sheet_id, 'dimension': 'ROWS', 'length': count}}
                 for sheet_id, count in extensions.items()]
-        book.batch_update({'requests': [*grow, *writes]})
+        book.batch_update({'requests': [*grow, *card_header, *writes]})

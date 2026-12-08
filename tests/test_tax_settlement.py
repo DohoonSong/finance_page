@@ -57,6 +57,7 @@ def test_card_additional_deduction_only_applies_after_general_limit():
     assert [mixed[key] for key in ('credit_card', 'debit_card', 'cash_receipt', 'ordinary_subtotal')] == [
         150_000, 600_000, 300_000, 1_050_000]
     assert mixed['general_limit'] == 2_500_000
+    assert mixed['threshold'] == 20_000_000
     assert card_deductions(Decimal(60_000_000), 0, 0, 0, 12_000_000, rule_for)['total'] == 0
 
 
@@ -121,32 +122,19 @@ def test_rule_highlights_use_each_calculation_basis_and_switch_at_band_boundary(
     assert not {('card_cap', 0), ('income_tax', 90), ('earned_credit_low', 0), ('housing_savings', 0)} & selected
 
 
-def test_first_taxi_edit_extends_legacy_monthly_sheet_without_changing_existing_columns():
+def test_payroll_edits_accept_only_the_payment_types_own_fields():
     book = Mock()
-    legacy_fields = MONTH_FIELDS[:-1]
-    existing = dict.fromkeys(legacy_fields, '')
-    existing.update(tax_year=2026, month='2026-11', transit=1300, source_row='original:12')
-    activity_rows = [legacy_fields, list(existing.values())]
     book.values_batch_get.return_value = {'valueRanges': [
-        {'values': [PAYROLL_FIELDS]}, {'values': activity_rows},
-        {'values': [['item', 'value']]}, {'values': [RULE_FIELDS]},
+        {'values': [PAYROLL_FIELDS, [2026, '2026-11', 'regular', '정기급여']]},
+        {'values': [MONTH_FIELDS]},
     ]}
-    book.fetch_sheet_metadata.return_value = {'sheets': [
-        {'properties': {'sheetId': 2, 'title': 'tax_monthly_items',
-                        'gridProperties': {'rowCount': 500, 'columnCount': len(legacy_fields)}}},
-    ]}
-    loaded = load_tax_year(book, '2026')['activity'][0]
-    assert loaded['taxi'] is None and loaded['transit'] == 1300
-    edit_tax_month(book, '2026-11', [{
-        'kind': 'activity', 'row': 2, 'version': loaded['edit_version'], 'values': {'taxi': 5000},
-    }])
-    grow, header, value = book.batch_update.call_args.args[0]['requests']
-    assert grow == {'appendDimension': {'sheetId': 2, 'dimension': 'COLUMNS', 'length': 1}}
-    assert header['updateCells']['start'] == {'sheetId': 2, 'rowIndex': 0, 'columnIndex': 15}
-    assert header['updateCells']['rows'][0]['values'][0]['userEnteredValue'] == {'stringValue': 'taxi'}
-    assert value['updateCells']['start'] == {'sheetId': 2, 'rowIndex': 1, 'columnIndex': 15}
-    assert value['updateCells']['rows'][0]['values'][0]['userEnteredValue'] == {'numberValue': 5000}
-
-    activity_rows[:] = [MONTH_FIELDS, [*existing.values(), 5000]]
-    loaded = load_tax_year(book, '2026')['activity'][0]
-    assert (loaded['taxi'], loaded['transit'], loaded['source_row']) == (5000, 1300, 'original:12')
+    book.fetch_sheet_metadata.return_value = {'sheets': []}
+    regular = {'kind': 'payroll', 'row': 2, 'values': {'other_pay': 200}}
+    with pytest.raises(AppError, match='별도지급'):
+        edit_tax_month(book, '2026-11', [regular])
+    extra = {'kind': 'payroll', 'row': 0, 'payment_label': '성과급', 'values': {'base_salary': 100}}
+    with pytest.raises(AppError, match='정기급여'):
+        edit_tax_month(book, '2026-11', [extra], 'request-1')
+    with pytest.raises(AppError, match='원 단위'):
+        edit_tax_month(book, '2026-11', [{'kind': 'activity', 'row': 0, 'values': {'taxi': 5000}}])
+    book.batch_update.assert_not_called()

@@ -13,13 +13,13 @@ PAYROLL_FIELDS = ('tax_year month payment_type payment_label base_salary overtim
                   'care_adjustment employment_insurance income_tax local_income_tax company_loan_deduction '
                   'total_deductions net_pay source_row note').split()
 MONTH_FIELDS = ('tax_year month shinhan_credit samsung_credit shinhan_welfare shinhan_debit transit shinhan_points '
-                'samsung_discount transit_discount k_pass hyundai_department lease_interest lease_prepayment source_row taxi').split()
+                'samsung_discount transit_discount k_pass hyundai_department lease_interest lease_prepayment source_row').split()
 RULE_FIELDS = 'tax_year rule_key lower_krw upper_krw rate base_krw limit_krw source_url note'.split()
-RANGES = ("'tax_payroll'!A:V", "'tax_monthly_items'", "'tax_annual'!A:C", "'tax_rules'!A:I")
+RANGES = ("'tax_payroll'!A:V", "'tax_monthly_items'!A:O", "'tax_annual'!A:C", "'tax_rules'!A:I")
 DEDUCTIONS = PAYROLL_FIELDS[9:18]
 EDITABLE = {
     'payroll': ('tax_payroll', PAYROLL_FIELDS, [*PAYROLL_FIELDS[4:7], PAYROLL_FIELDS[8], *DEDUCTIONS]),
-    'activity': ('tax_monthly_items', MONTH_FIELDS, [field for field in MONTH_FIELDS[2:] if field != 'source_row']),
+    'activity': ('tax_monthly_items', MONTH_FIELDS, MONTH_FIELDS[2:-1]),
 }
 NTS_TAX_FLOW = 'https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?mi=6444&cntntsId=7870'
 
@@ -45,7 +45,8 @@ def records(values, fields):
 
 
 def card_deductions(gross, credit, debit, cash, special, rule_for):
-    remaining_threshold = gross * decimal(rule_for('card_threshold')['rate'])
+    threshold = gross * decimal(rule_for('card_threshold')['rate'])
+    remaining_threshold = threshold
     amounts = {}
     for key, amount in (('credit_card', credit), ('debit_card', debit),
                         ('cash_receipt', cash), ('traditional_transit', special)):
@@ -59,7 +60,7 @@ def card_deductions(gross, credit, debit, cash, special, rule_for):
                      decimal(rule_for('card_additional_cap', gross)['base_krw']))
     ordinary = sum(amounts[key] for key in ('credit_card', 'debit_card', 'cash_receipt'))
     return {'general': general, 'additional': additional, 'total': general + additional,
-            'general_limit': general_limit, 'ordinary_subtotal': ordinary,
+            'threshold': threshold, 'general_limit': general_limit, 'ordinary_subtotal': ordinary,
             'special_in_general': max(Decimal(0), general - ordinary), **amounts}
 
 
@@ -175,6 +176,7 @@ def calculate(payroll, activity, rules, inputs, applied=None):
                 adjusted_income=whole(adjusted), card_deduction=whole(card['total']), tax_base=tax_base,
                 personal_unit=whole(personal_unit), personal_count=whole(people),
                 insurance_breakdown={key: whole(value) for key, value in insurance_paid.items()},
+                card_threshold=whole(card['threshold']), lease_limit=whole(lease_limit),
                 lease_interest=whole(lease_interest), lease_prepayment=whole(lease_prepayment),
                 card_general=whole(card['general']), card_additional=whole(card['additional']),
                 card_breakdown={key: whole(card[key]) for key in (
@@ -216,6 +218,9 @@ def load_tax_year(book, year):
     annual = annual if str(annual.get('귀속 연도')) == year else {}
     applied = set()
     summary = calculate(payroll, activity, rules, annual, applied) if payroll and rules else None
+    for row in payroll:
+        if row['payment_type'] != 'extra':
+            row.pop('other_pay')
     rules = [{**rule, 'applied': id(rule) in applied} for rule in rules]
     return {'year': year, 'payroll': payroll, 'activity': activity, 'rules': rules,
             'summary': summary, 'annual_inputs_available': bool(annual), 'method_url': NTS_TAX_FLOW}
@@ -223,9 +228,7 @@ def load_tax_year(book, year):
 
 def indexed_tax_rows(values, kind):
     fields = EDITABLE[kind][1]
-    legacy_activity = (kind == 'activity' and values and values[0] == MONTH_FIELDS[:-1]
-                       and all(len(row) < len(MONTH_FIELDS) for row in values[1:]))
-    if not values or (values[0] != fields and not legacy_activity):
+    if not values or values[0] != fields:
         raise AppError('연말정산 DB의 탭과 헤더를 확인하세요.', 503, 'tax_schema')
     return {index: dict(zip(fields, row + [''] * (len(fields) - len(row))))
             for index, row in enumerate(values[1:], 2) if row and row[0] != ''}
@@ -239,11 +242,10 @@ def edit_tax_month(book, month, changes, request_id=None):
     if not isinstance(changes, list) or not 1 <= len(changes) <= 50:
         raise AppError('수정할 급여 또는 참고 항목을 선택하세요.')
     source = dict(zip(EDITABLE, read_tax_ranges(book, RANGES[:2])))
-    metadata = book.fetch_sheet_metadata(params={'fields': 'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))'})
+    metadata = book.fetch_sheet_metadata(params={'fields': 'sheets(properties(sheetId,title,gridProperties(rowCount)))'})
     tabs = {entry['properties']['title']: entry['properties'] for entry in metadata['sheets']}
     writes, extensions = [], {}
     seen = set()
-    taxi_header = []
     for change in changes:
         if not isinstance(change, dict):
             raise AppError('연말정산 입력을 확인하세요.')
@@ -264,6 +266,12 @@ def edit_tax_month(book, month, changes, request_id=None):
             raise AppError('수정 가능한 금액은 원 단위 정수로 입력하세요.')
         values = {key: '' if value is None else value for key, value in values.items()}
         rows = indexed_tax_rows(source[kind], kind)
+        if kind == 'payroll':
+            is_extra = extra or (index in rows and rows[index]['payment_type'] == 'extra')
+            if 'other_pay' in values and not is_extra:
+                raise AppError('기타 지급액은 별도지급 항목에 입력하세요.')
+            if is_extra and values.keys() & {'base_salary', 'overtime_pay'}:
+                raise AppError('기본급과 연근수당은 정기급여 항목에 입력하세요.')
         sheet = tabs[tab]
         if index:
             current = rows.get(index)
@@ -298,17 +306,6 @@ def edit_tax_month(book, month, changes, request_id=None):
         sheet_id = sheet['sheetId']
         if index > sheet['gridProperties']['rowCount']:
             extensions[sheet_id] = index - sheet['gridProperties']['rowCount']
-        if kind == 'activity' and 'taxi' in values and source[kind][0] == MONTH_FIELDS[:-1] and not taxi_header:
-            grid_width = sheet['gridProperties']['columnCount']
-            if grid_width < len(MONTH_FIELDS):
-                taxi_header.append({'appendDimension': {
-                    'sheetId': sheet_id, 'dimension': 'COLUMNS', 'length': len(MONTH_FIELDS) - grid_width,
-                }})
-            taxi_header.append({'updateCells': {
-                'start': {'sheetId': sheet_id, 'rowIndex': 0, 'columnIndex': fields.index('taxi')},
-                'rows': [{'values': [{'userEnteredValue': {'stringValue': 'taxi'}}]}],
-                'fields': 'userEnteredValue',
-            }})
         for key, value in values.items():
             cell = ({'numberValue': value} if type(value) is int else
                     {'formulaValue' if key in ('gross_pay', 'total_deductions', 'net_pay') else 'stringValue': value})
@@ -320,4 +317,4 @@ def edit_tax_month(book, month, changes, request_id=None):
     if writes:
         grow = [{'appendDimension': {'sheetId': sheet_id, 'dimension': 'ROWS', 'length': count}}
                 for sheet_id, count in extensions.items()]
-        book.batch_update({'requests': [*grow, *taxi_header, *writes]})
+        book.batch_update({'requests': [*grow, *writes]})

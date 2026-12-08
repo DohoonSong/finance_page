@@ -708,7 +708,7 @@ const taxLabels = {
  care_adjustment:'요양정산', employment_insurance:'고용보험', income_tax:'소득세',
  local_income_tax:'지방세', company_loan_deduction:'대출상환', total_deductions:'차감액',
  net_pay:'차감지급총액', shinhan_credit:'신한신용', samsung_credit:'삼성신용', shinhan_welfare:'신한복지',
- shinhan_debit:'신한체크', transit:'교통비', taxi:'택시', shinhan_points:'신한포인트', samsung_discount:'삼성할인',
+ shinhan_debit:'신한체크', transit:'교통비', shinhan_points:'신한포인트', samsung_discount:'삼성할인',
  transit_discount:'교통비할인', k_pass:'K패스', hyundai_department:'현대백화점',
  lease_interest:'전세이자', lease_prepayment:'전세중도상환',
 };
@@ -836,7 +836,7 @@ function taxEstimateLabel(key,label,summary) {
   ${rows.map(([name,amount])=>`<div><dt>${name}</dt><dd>${amount==null?'—':money(amount)}</dd></div>`).join('')}</dl>
   ${key==='credits'?'<p class="caption">합계는 원 미만 절사 전 금액으로 계산합니다.</p>':''}</details>`;
 }
-function taxReferenceSummary(activity) {
+function taxReferenceSummary(activity,summary) {
  const totals=new Map();
  for (const row of activity) {
   for (const key of taxActivityFields) {
@@ -844,14 +844,14 @@ function taxReferenceSummary(activity) {
   }
  }
  const groups=[
-  ['카드합계',['shinhan_credit','samsung_credit','shinhan_welfare','hyundai_department']],
+  ['카드합계',['shinhan_credit','samsung_credit','shinhan_welfare','hyundai_department'],summary?.card_threshold,'하한'],
   ['체크합계',['shinhan_debit']],
-  ['교통합계',['transit','taxi']],
-  ['임차합계',['lease_interest','lease_prepayment']],
+  ['교통합계',['transit']],
+  ['임차합계',['lease_interest','lease_prepayment'],summary?.lease_limit,'공제 상한'],
  ];
  const summaryTable=(heading,rows)=>`<div class="table-wrap"><table>
   <thead><tr><th scope="col">${heading}</th><th scope="col">연간 합계</th></tr></thead>
-  <tbody>${rows.map(([label,keys])=>`<tr><th scope="row">${label}</th>
+  <tbody>${rows.map(([label,keys,limit,unit])=>`<tr><th scope="row">${label}${limit==null?'':` (${unit} : ${money(limit)})`}</th>
    <td>${keys.some(key=>totals.has(key))?money(keys.reduce((sum,key)=>sum+(totals.get(key) ?? 0),0)):'—'}</td></tr>`).join('')}</tbody>
  </table></div>`;
  return `<details class="tax-month actual-table"><summary>참고 요약 · 연간 합계</summary>
@@ -882,38 +882,47 @@ function taxPage(data, selectedMonth) {
   const reference=activity.filter(row=>row.month===month);
   return `<details class="tax-month actual-table" ${month===selectedMonth?'open':''}><summary>${index+1}월 · ${regularMonths.has(month)?'입력 완료':'정기급여 미입력'}</summary>
    ${writable && database_url?`<button type="button" data-tax-edit="${month}">${index+1}월 수정</button> <button type="button" data-tax-extra="${month}">+ 별도지급</button>`:''}
-   ${payments.length?taxTable(payments,taxPayrollFields):'<p class="caption">급여 기록이 없습니다.</p>'}
+   ${writable && database_url?payments.filter(row=>row.payment_type==='extra').map(row=>
+    `<button type="button" data-tax-extra="${month}" data-tax-extra-row="${row.edit_row}">${esc(row.payment_label)} 수정</button>`).join(' '):''}
+   ${payments.length?taxTable(payments,taxPayrollFields.filter(key=>key!=='other_pay' || payments.some(row=>row.payment_type==='extra'))):'<p class="caption">급여 기록이 없습니다.</p>'}
    ${reference.length?`<h3>월별 참고 항목</h3>${taxTable(reference,taxActivityFields)}`:''}</details>`;
  }).join('');
  return panel(year+'년 연말정산 예상',estimate,method_url && /^https:\/\//i.test(method_url)
   ?`<a href="${esc(method_url)}" target="_blank" rel="noopener noreferrer">국세청 계산 순서</a>`:'',
   `정기급여 ${regularMonths.size}/12개월 입력 · ${annual_inputs_available?'연간 입력 반영':'연간 추가 공제 입력 없음'} · 양수는 환급, 음수는 추가 납부입니다. 지출 공제의 자격은 별도로 확인해야 합니다.`)
-  +panel('월별 급여명세',taxReferenceSummary(activity)+monthly)
+  +panel('월별 급여명세',taxReferenceSummary(activity,summary)+monthly)
   +panel('공제·세율 기준',taxRuleGroups(rules,summary),database_url
    ?`<a href="${esc(database_url)}" target="_blank" rel="noopener noreferrer">Google Sheets에서 기준 관리</a>`:'','선택한 귀속연도의 Google Sheets 기준으로 계산합니다. 굵은 행은 이번 계산에 적용한 기준입니다. 카드 추가공제는 현재 입력된 전통시장과 대중교통을 사용합니다. 문화체육 사용액과 자녀에 따른 일반한도 가산은 반영하지 않습니다.');
 }
-function openTaxMonth(month,extra=false) {
- const payroll=taxView.payroll.filter(row=>row.month===month);
+function openTaxMonth(month,extra=false,extraRow=0) {
+ const payments=taxView.payroll.filter(row=>row.month===month);
+ const payroll=payments.filter(row=>row.payment_type==='regular');
+ const existingExtra=extraRow?payments.find(row=>row.payment_type==='extra' && row.edit_row===extraRow):null;
+ if (extraRow && !existingExtra) return;
+ const addingExtra=extra && !existingExtra;
  if (!payroll.some(row=>row.payment_type==='regular')) payroll.unshift({payment_label:'정기급여'});
  const activity=taxView.activity.filter(row=>row.month===month);
  if (!activity.length) activity.push({});
- const rows=extra?[{row:{},kind:'payroll',fields:taxPayrollInputs,title:'별도지급'}]:[
-  ...payroll.map(row=>({row,kind:'payroll',fields:taxPayrollInputs,title:row.payment_label})),
+ const rows=extra?[{row:existingExtra || {},kind:'payroll',
+  fields:taxPayrollInputs.filter(key=>!['base_salary','overtime_pay'].includes(key)),
+  title:existingExtra?.payment_label || '별도지급'}]:[
+  ...payroll.map(row=>({row,kind:'payroll',
+   fields:taxPayrollInputs.filter(key=>key!=='other_pay'),title:row.payment_label})),
   ...activity.map(row=>({row,kind:'activity',fields:taxActivityFields,title:'월별 참고 항목'})),
  ];
- editor={batch:'tax-month',month,rows,extra};
+ editor={batch:'tax-month',month,rows,extra,addingExtra};
  $('#editor').classList.remove('dividend-batch-dialog');
- $('#editor-title').textContent=month+(extra?' 별도지급 추가':' 급여·참고 항목 수정');
+ $('#editor-title').textContent=month+(extra?(addingExtra?' 별도지급 추가':' 별도지급 수정'):' 급여·참고 항목 수정');
  $('#editor-error').textContent='';
  $('#editor-fields').innerHTML=rows.map(({row,fields,title},index)=>`<fieldset class="amount-batch-row tax-edit-row" data-tax-row="${index}">
   <legend>${esc(title)}</legend>
-  ${extra?'<label>별도지급 항목명<input name="payment_label" type="text" maxlength="100" required></label>':''}
+  ${addingExtra?'<label>별도지급 항목명<input name="payment_label" type="text" maxlength="100" required></label>':''}
   ${fields.map(key=>`<label>${taxLabels[key]}<input name="${key}" type="number" step="1" min="-9000000000000"
    max="9000000000000" value="${esc(row[key] ?? '')}"></label>`).join('')}</fieldset>`).join('');
  $('#editor').showModal();
 }
 async function saveTaxMonth(form) {
- const {month,rows,extra}=editor;
+ const {month,rows,extra,addingExtra}=editor;
  const changes=[];
  for (const group of form.querySelectorAll('[data-tax-row]')) {
   const {row,kind,fields}=rows[Number(group.dataset.taxRow)];
@@ -925,7 +934,7 @@ async function saveTaxMonth(form) {
   }
   if (Object.keys(values).length) {
    const change={kind,row:row.edit_row || 0,version:row.edit_version,values};
-   if (extra) change.payment_label=$('[name="payment_label"]',group).value.trim();
+   if (addingExtra) change.payment_label=$('[name="payment_label"]',group).value.trim();
    changes.push(change);
   }
  }
@@ -1453,7 +1462,7 @@ workspace.addEventListener('click',async e=>{
  el.disabled=true;
  try {
   if(el.dataset.taxEdit || el.dataset.taxExtra){
-   if (!workspace.hasAttribute('aria-busy')) openTaxMonth(el.dataset.taxEdit || el.dataset.taxExtra, Boolean(el.dataset.taxExtra));
+   if (!workspace.hasAttribute('aria-busy')) openTaxMonth(el.dataset.taxEdit || el.dataset.taxExtra, Boolean(el.dataset.taxExtra), Number(el.dataset.taxExtraRow || 0));
   }
   else if(el.dataset.add==='dividends') openDividendBatch();
   else if(el.dataset.add) await openEditor(el.dataset.add,null,el.dataset.flowType);

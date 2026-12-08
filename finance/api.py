@@ -8,7 +8,7 @@ from gspread.exceptions import APIError, SpreadsheetNotFound
 from requests import RequestException
 from flask import Blueprint, current_app, g, jsonify, request
 from .actual_closing import SNAPSHOT_TYPE, actual_preview, save_actual_closing, saved_comparison
-from .actuals import download_latest, monthly_actuals, publish
+from .actuals import download_latest, last_imported_backup, monthly_actuals, publish
 from .auth import login_required
 from .deployment import deployment_config
 from .expense_events import selected_events, set_event
@@ -279,7 +279,16 @@ def settings():
     if request.method == 'GET':
         rows = visible_settings(repository().read())
         deployment = deployment_config()
-        return ok({'items': rows, 'version': settings_version(rows), 'writes_enabled': current_app.config['WRITES_ENABLED'], 'backend': current_app.config['DATA_BACKEND'], 'timezone': 'Asia/Seoul', 'base_currency': 'KRW', 'update_branch': deployment['branch'], 'update_missing': deployment['missing'], 'running_commit': current_app.extensions['deployment_runtime']['commit']})
+        backup = {}
+        if request.args.get('include_backup') == '1':
+            backend = repository().backend
+            if isinstance(backend, GoogleSheets) and re.fullmatch(
+                    r'[A-Za-z0-9_-]+', current_app.config['CLEV_BACKUP_FOLDER_ID']):
+                try:
+                    backup['clev_backup'] = last_imported_backup(backend.book)
+                except (AppError, APIError, GoogleAuthError, OSError, RequestException, SpreadsheetNotFound):
+                    backup['clev_backup_unavailable'] = True
+        return ok({**backup, 'items': rows, 'version': settings_version(rows), 'writes_enabled': current_app.config['WRITES_ENABLED'], 'backend': current_app.config['DATA_BACKEND'], 'timezone': 'Asia/Seoul', 'base_currency': 'KRW', 'update_branch': deployment['branch'], 'update_missing': deployment['missing'], 'running_commit': current_app.extensions['deployment_runtime']['commit']})
     value = body(('expected_version', 'display_name'))
     name = value.get('display_name')
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:

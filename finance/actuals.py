@@ -19,7 +19,7 @@ TAB = 'actual_transactions'
 RANGE = f"'{TAB}'!"
 HEADER = ['source_id', 'date', 'flow_type', 'amount', 'category', 'subcategory', 'description', 'memo', 'payment_method']
 DRIVE = 'https://www.googleapis.com/drive/v3/files'
-NAME = re.compile(r'clevmoney_\d{6}_\d{6}(?:_auto)?\.db', re.IGNORECASE)
+NAME = re.compile(r'clevmoney_(?P<date>\d{6})_\d{6}(?:_auto)?\.db', re.IGNORECASE)
 MAX_BACKUP_BYTES = 16 * 1024 * 1024
 
 
@@ -122,11 +122,29 @@ def actual_state(book, tab):
     return rows[0] if rows else []
 
 
+def backup_metadata(state):
+    if not state:
+        return None
+    filename = state[2]
+    match = NAME.fullmatch(filename)
+    backup_date = None
+    if match:
+        try:
+            backup_date = datetime.strptime(match['date'], '%y%m%d').date().isoformat()
+        except ValueError:
+            pass
+    return {'filename': filename, 'backup_date': backup_date, 'imported_at': state[3], 'count': state[4]}
+
+
+def last_imported_backup(book):
+    return backup_metadata(actual_state(book, actual_tab(book)))
+
+
 def publish(book, item, rows):
     tab = actual_tab(book)
     previous = actual_state(book, tab)
     if previous and (previous[0], previous[1]) == (item['id'], item['modifiedTime']):
-        return {'filename': previous[2], 'count': previous[4], 'changed': False}
+        return {**backup_metadata(previous), 'changed': False}
     if previous and datetime.fromisoformat(previous[1]) > datetime.fromisoformat(item['modifiedTime']):
         raise AppError('이미 더 최신 백업이 반영되어 있습니다.', 409, 'older_backup')
     ranges = {}
@@ -145,7 +163,7 @@ def publish(book, item, rows):
         book.worksheet(TAB).resize(rows=len(values))
     # In one Sheets request, replace the snapshot, clear removed rows and record the source.
     book.values_batch_update({'valueInputOption': 'RAW', 'data': [{'range': RANGE + 'A1', 'values': values}]})
-    return {'filename': item['name'], 'count': len(rows), 'changed': True}
+    return {**backup_metadata(marker), 'changed': True}
 
 
 def monthly_actuals(book, month):

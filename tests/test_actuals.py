@@ -4,7 +4,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from finance.actuals import HEADER, TAB, monthly_actuals, newest_backup, publish, read_backup
+from finance.actuals import HEADER, TAB, last_imported_backup, monthly_actuals, newest_backup, publish, read_backup
 from finance.schema import AppError
 
 
@@ -54,12 +54,17 @@ def test_publish_is_idempotent_and_monthly_read_uses_index():
     income = ['earninglist:1', '2026-11-04', 'income', 100, '', '', '', '', '']
     expense = ['spendinglist:1', '2026-11-01', 'expense', 30, '', '', '=2+2', '', '']
     transfer = ['spendinglist:2', '2026-10-11', 'transfer', 20, '', '', '', '', '']
-    assert publish(book, source, [income, expense, transfer])['changed']
+    assert last_imported_backup(book) is None
+    source['name'] = 'clevmoney_261124_233950_auto.db'
+    published = publish(book, source, [income, expense, transfer])
+    assert published['changed']
+    assert published['backup_date'] == '2026-11-24'
     payload = book.values_batch_update.call_args.args[0]
     assert payload['valueInputOption'] == 'RAW'
     marker = payload['data'][0]['values'][0]
     book.values_get.return_value = {'values': [marker, HEADER]}
-    assert not publish(book, source, [])['changed']
+    assert last_imported_backup(book) == {key: value for key, value in published.items() if key != 'changed'}
+    assert publish(book, source, []) == {**published, 'changed': False}
     with pytest.raises(AppError, match='더 최신'):
         publish(book, {**source, 'modifiedTime': '2026-11-23T14:39:52Z'}, [])
     assert book.values_batch_update.call_count == 1

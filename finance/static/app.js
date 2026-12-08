@@ -932,6 +932,16 @@ async function saveTaxMonth(form) {
  const section=$(`[data-tax-edit="${month}"]`)?.closest('details');
  if (section) section.open=true;
 }
+function clevBackupStatus(backup, unavailable=false) {
+ if (unavailable) return '마지막 백업 기록을 조회할 수 없습니다.';
+ if (!backup) return '아직 가져온 백업이 없습니다.';
+ const imported=new Date(backup.imported_at || '');
+ const importedLabel=Number.isFinite(imported.getTime())
+  ?new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',
+   hour:'2-digit',minute:'2-digit'}).format(imported):'확인 불가';
+ return `<strong>마지막 백업 날짜</strong> ${esc(backup.backup_date || '확인 불가')}<br>
+  <strong>가져온 시각</strong> ${esc(importedLabel)} (한국 시간)<br>${esc(backup.filename)}`;
+}
 async function render(focusFilter=null) {
  const sequence=++loadSequence;
  $('#loading').hidden=false;
@@ -1038,11 +1048,12 @@ async function render(focusFilter=null) {
    taxView=data;
    html=taxPage(data,month);
   } else if(page==='settings') {
-   const s=await api('/settings');
+   const s=await api('/settings?include_backup=1');
    settings=s;
    html=panel('데이터와 표시 설정',table(s.items,['key','value','description']),`<button data-action="display-name" ${writable?'':'disabled'}>표시 이름</button><a href="/api/v1/backup">JSON 백업 내려받기 ↗</a>`);
    html+=panel('ClevMoney 백업',
-    `<p class="section-note">${actualsEnabled?'Drive에서 가장 최근에 수정된 백업의 실제 수입·지출을 가져옵니다.':'서버에 Drive 폴더를 설정하면 사용할 수 있습니다.'}</p>`,
+    `<p class="section-note">${actualsEnabled?'Drive에서 가장 최근에 수정된 백업의 실제 수입·지출을 가져옵니다.':'서버에 Drive 폴더를 설정하면 사용할 수 있습니다.'}</p>
+    ${actualsEnabled?`<p id="clev-backup-status" class="section-note" aria-live="polite">${clevBackupStatus(s.clev_backup,s.clev_backup_unavailable)}</p>`:''}`,
     `<button data-action="import-backup" ${actualsEnabled && writable?'':'disabled'}>최신 백업 가져오기</button>`);
    const running=s.running_commit?s.running_commit.slice(0,7):'확인 불가';
    const deployHint=s.update_branch?`${s.update_branch} 브랜치의 최신 코드로 업데이트합니다.`
@@ -1518,6 +1529,8 @@ workspace.addEventListener('click',async e=>{
    if (!confirm('최신 ClevMoney 백업으로 실제 수입·지출을 갱신할까요?')) return;
    message('Drive에서 백업을 가져오는 중입니다…');
    const result=await api('/actual-transactions','POST',{confirm:true});
+   const status=$('#clev-backup-status');
+   if (status) status.innerHTML=clevBackupStatus(result);
    message(result.changed?`${result.filename}에서 ${result.count.toLocaleString('ko-KR')}건을 가져왔습니다.`:`${result.filename}은 이미 반영되어 있습니다.`);
   }
   else if(el.dataset.action==='deploy-update'){

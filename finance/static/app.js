@@ -904,7 +904,10 @@ function openTaxMonth(month,extra=false,extraRow=0) {
  const activity=taxView.activity.filter(row=>row.month===month);
  if (!activity.length) activity.push({});
  const rows=extra?[{row:existingExtra || {},kind:'payroll',
-  fields:taxPayrollInputs.filter(key=>!['base_salary','overtime_pay'].includes(key)),
+  fields:taxPayrollInputs.filter(key=>![
+   'base_salary','overtime_pay','national_pension','health_insurance','long_term_care',
+   'health_adjustment','care_adjustment','tax_free_meals',
+  ].includes(key)),
   title:existingExtra?.payment_label || '별도지급'}]:[
   ...payroll.map(row=>({row,kind:'payroll',
    fields:taxPayrollInputs.filter(key=>key!=='other_pay'),title:row.payment_label})),

@@ -836,6 +836,20 @@ function taxEstimateLabel(key,label,summary) {
   ${rows.map(([name,amount])=>`<div><dt>${name}</dt><dd>${amount==null?'—':money(amount)}</dd></div>`).join('')}</dl>
   ${key==='credits'?'<p class="caption">합계는 원 미만 절사 전 금액으로 계산합니다.</p>':''}</details>`;
 }
+function taxReferenceSummary(activity) {
+ const totals=new Map();
+ for (const row of activity) {
+  for (const key of taxActivityFields) {
+   if (row[key]!=null) totals.set(key,(totals.get(key) ?? 0)+row[key]);
+  }
+ }
+ return `<details class="tax-month actual-table"><summary>참고 요약 · 연간 합계</summary>
+  <div class="table-wrap"><table>
+   <thead><tr><th scope="col">참고 항목</th><th scope="col">연간 합계</th></tr></thead>
+   <tbody>${taxActivityFields.map(key=>`<tr><th scope="row">${taxLabels[key]}</th>
+    <td>${totals.has(key)?money(totals.get(key)):'—'}</td></tr>`).join('')}</tbody>
+  </table></div></details>`;
+}
 function taxPage(data, selectedMonth) {
  const {year,payroll,activity,rules,summary,annual_inputs_available,database_url,method_url}=data;
  const regularMonths=new Set(payroll.filter(row=>row.payment_type==='regular').map(row=>row.month));
@@ -866,7 +880,7 @@ function taxPage(data, selectedMonth) {
  return panel(year+'년 연말정산 예상',estimate,method_url && /^https:\/\//i.test(method_url)
   ?`<a href="${esc(method_url)}" target="_blank" rel="noopener noreferrer">국세청 계산 순서</a>`:'',
   `정기급여 ${regularMonths.size}/12개월 입력 · ${annual_inputs_available?'연간 입력 반영':'연간 추가 공제 입력 없음'} · 양수는 환급, 음수는 추가 납부입니다. 지출 공제의 자격은 별도로 확인해야 합니다.`)
-  +panel('월별 급여명세',monthly)
+  +panel('월별 급여명세',taxReferenceSummary(activity)+monthly)
   +panel('공제·세율 기준',taxRuleGroups(rules,summary),database_url
    ?`<a href="${esc(database_url)}" target="_blank" rel="noopener noreferrer">Google Sheets에서 기준 관리</a>`:'','선택한 귀속연도의 Google Sheets 기준으로 계산합니다. 굵은 행은 이번 계산에 적용한 기준입니다. 카드 추가공제는 현재 입력된 전통시장과 대중교통을 사용합니다. 문화체육 사용액과 자녀에 따른 일반한도 가산은 반영하지 않습니다.');
 }

@@ -239,7 +239,7 @@
  align-items: center;
  gap: .4rem;
 }
-input.expense-event-checkbox, .expense-event-toggle input {
+input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclude] {
  width: 1.1rem;
  height: 1.1rem;
  accent-color: var(--accent);

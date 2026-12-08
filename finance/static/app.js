@@ -718,9 +718,15 @@ const taxLabels = {
 const withholdingLabels={
  withholding_base:'간이세액표 적용 급여', estimated_income_tax:'예상 소득세', estimated_local_tax:'예상 지방소득세',
 };
-function taxTable(rows, fields) {
- return `<div class="table-wrap"><table><thead><tr>${fields.map(key=>`<th scope="col">${taxLabels[key] ?? withholdingLabels[key]}</th>`).join('')}</tr></thead>
-  <tbody>${rows.map(row=>`<tr>${fields.map(key=>`<td>${key==='payment_label'?esc(row[key]):row[key]==null?'—':money(row[key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const pendingTaxExclusions=new Set();
+function taxTable(rows, fields, canEdit=false) {
+ return `<div class="table-wrap"><table><thead><tr>${fields.map(key=>`<th scope="col">${key==='exclude_from_settlement'?'연말정산 제외':taxLabels[key] ?? withholdingLabels[key]}</th>`).join('')}</tr></thead>
+  <tbody>${rows.map(row=>`<tr>${fields.map(key=>{
+   if (key==='exclude_from_settlement') return `<td><input type="checkbox" data-tax-exclude="${row.edit_row}"
+    aria-label="${esc(row.month+' '+row.payment_label+' 연말정산 제외')}" ${row[key]===1?'checked':''}
+    ${!canEdit || pendingTaxExclusions.has(row.edit_row)?'disabled':''}></td>`;
+   return `<td>${key==='payment_label'?esc(row[key]):row[key]==null?'—':money(row[key])}</td>`;
+  }).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 let taxView=null;
 const taxRuleLabels={
@@ -899,24 +905,27 @@ function taxPage(data, selectedMonth) {
   <thead><tr><th scope="col">항목</th><th scope="col">금액</th></tr></thead>
   <tbody>${steps.map(([key,item])=>`<tr class="${primaryTaxSteps.has(key)?'tax-primary-step':''}">
    <th scope="row">${taxEstimateLabel(key,item,summary)}</th><td>${money(summary[key])}</td></tr>`).join('')}</tbody></table></div>`
-  :'<p class="caption">이 귀속연도의 급여와 세율 기준이 모두 있어야 계산할 수 있습니다.</p>';
+  :`<p class="caption">${payroll.length && payroll.every(row=>row.exclude_from_settlement===1)
+   ?'연말정산 계산에 포함된 급여 기록이 없습니다.':'이 귀속연도의 급여와 세율 기준이 모두 있어야 계산할 수 있습니다.'}</p>`;
  const months=Array.from({length:12},(_,index)=>year+'-'+String(index+1).padStart(2,'0'));
+ const exclusionNote='<p class="section-note">‘연말정산 제외’를 체크하면 해당 급여 기록은 연말정산 예상 계산에서 제외됩니다.</p>';
  const monthly=months.map((month,index)=>{
   const payments=payroll.filter(row=>row.month===month).sort((a,b)=>Number(b.payment_type==='regular')-Number(a.payment_type==='regular'));
   const reference=activity.filter(row=>row.month===month);
   const paymentFields=taxPayrollFields.filter(key=>key!=='other_pay' || payments.some(row=>row.payment_type==='extra'));
+  paymentFields.splice(1,0,'exclude_from_settlement');
   if (withholding) paymentFields.push(...Object.keys(withholdingLabels));
   return `<details class="tax-month actual-table" ${month===selectedMonth?'open':''}><summary>${index+1}월 · ${regularMonths.has(month)?'입력 완료':'정기급여 미입력'}</summary>
    ${writable && database_url?`<button type="button" data-tax-edit="${month}">${index+1}월 수정</button> <button type="button" data-tax-extra="${month}">+ 별도지급</button>`:''}
    ${writable && database_url?payments.filter(row=>row.payment_type==='extra').map(row=>
     `<button type="button" data-tax-extra="${month}" data-tax-extra-row="${row.edit_row}">${esc(row.payment_label)} 수정</button>`).join(' '):''}
-   ${payments.length?taxTable(payments,paymentFields):'<p class="caption">급여 기록이 없습니다.</p>'}
+   ${payments.length?taxTable(payments,paymentFields,Boolean(writable && database_url)):'<p class="caption">급여 기록이 없습니다.</p>'}
    ${reference.length?`<h3>월별 참고 항목</h3>${taxTable(reference,taxActivityFields)}`:''}</details>`;
  }).join('');
  return panel(year+'년 연말정산 예상',estimate,method_url && /^https:\/\//i.test(method_url)
   ?`<a href="${esc(method_url)}" target="_blank" rel="noopener noreferrer">국세청 계산 순서</a>`:'',
   `정기급여 ${regularMonths.size}/12개월 입력 · ${annual_inputs_available?'연간 입력 반영':'연간 추가 공제 입력 없음'} · 양수는 환급, 음수는 추가 납부입니다. 지출 공제의 자격은 별도로 확인해야 합니다.`)
-  +panel('월별 급여명세',taxReferenceSummary(activity,summary)+monthly,withholding
+  +panel('월별 급여명세',taxReferenceSummary(activity,summary)+exclusionNote+monthly,withholding
    ?`<a href="${esc(withholding.source_url)}" target="_blank" rel="noopener noreferrer">간이세액표 근거</a>`:'',withholding
    ?`2026년 3월 기준 간이세액표 · 공제대상가족 ${withholding.family_count}명(본인 포함) · 원천징수 100%. 별도지급은 당월 급여에 합산한 세액의 증가분입니다. 자녀별 추가 차감은 적용하지 않습니다.`:'')
 
@@ -1677,7 +1686,40 @@ async function changeExpenseEvent(input) {
   if (current) refreshSpendingComparison();
  }
 }
+async function changeTaxExclusion(input) {
+ const index=Number(input.dataset.taxExclude);
+ const row=taxView?.payroll.find(payment=>payment.edit_row===index);
+ if (!row || pendingTaxExclusions.has(index)) return;
+ const excluded=input.checked;
+ pendingTaxExclusions.add(index);
+ input.disabled=true;
+ try {
+  await api('/tax-settlement/'+row.month,'PATCH',{changes:[
+   {kind:'payroll',row:index,version:row.edit_version,values:{exclude_from_settlement:Number(excluded)}},
+  ]});
+ } catch (error) {
+  pendingTaxExclusions.delete(index);
+  const current=$(`[data-tax-exclude="${index}"]`,workspace);
+  if (current) {
+   current.checked=row.exclude_from_settlement===1;
+   current.disabled=false;
+  }
+  message(error.message,true);
+  return;
+ }
+ pendingTaxExclusions.delete(index);
+ await render();
+ const current=$(`[data-tax-exclude="${index}"]`,workspace);
+ if (current) {
+  current.closest('details').open=true;
+  current.focus({preventScroll:true});
+ }
+}
 workspace.addEventListener('change',e=>{
+ if ('taxExclude' in e.target.dataset) {
+  changeTaxExclusion(e.target);
+  return;
+ }
  if (e.target.id==='exclude-event-expenses') {
   excludeEventExpenses=e.target.checked;
   refreshSpendingComparison();

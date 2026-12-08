@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 from finance.schema import AppError
-from finance.tax_settlement import LEGACY_MONTH_FIELDS, MONTH_FIELDS, PAYROLL_FIELDS, RULE_FIELDS, edit_tax_month, load_tax_year, row_version
+from finance.tax_settlement import LEGACY_MONTH_FIELDS, LEGACY_PAYROLL_FIELDS, MONTH_FIELDS, PAYROLL_FIELDS, RULE_FIELDS, edit_tax_month, load_tax_year, row_version
 
 
 def test_month_edit_preserves_payroll_formulas_and_adds_missing_reference_row():
@@ -202,3 +202,46 @@ def test_culture_and_public_transit_join_eligible_additional_deduction():
         100_000, 200_000, 300_000]
     assert result['general'] == 3_000_000
     assert result['additional'] == 450_000
+
+
+def test_payroll_exclusion_persists_separately_and_filters_only_the_annual_calculation(monkeypatch):
+    book = Mock()
+    regular = [2026, '2026-11', 'regular', '정기급여', 2_000_000]
+    extra = [2026, '2026-11', 'extra', '상여금', '', '', 100_000]
+    payroll_rows = [LEGACY_PAYROLL_FIELDS, regular, extra]
+    book.values_batch_get.return_value = {'valueRanges': [
+        {'values': payroll_rows}, {'values': [MONTH_FIELDS]},
+        {'values': [['item', 'value']]}, {'values': [RULE_FIELDS, [2026, 'test']]},
+    ]}
+    book.fetch_sheet_metadata.return_value = {'sheets': [
+        {'properties': {'title': 'tax_payroll', 'sheetId': 1,
+                        'gridProperties': {'rowCount': 500, 'columnCount': 22}}},
+    ]}
+    calculate = Mock(side_effect=lambda payroll, *_: {
+        'gross_pay': sum(row['gross_pay'] for row in payroll),
+        'income_tax': sum(row['income_tax'] or 0 for row in payroll),
+    })
+    monkeypatch.setattr('finance.tax_settlement.calculate', calculate)
+    initial = load_tax_year(book, '2026')
+    assert initial['summary']['gross_pay'] == 2_100_000
+    edit_tax_month(book, '2026-11', [{
+        'kind': 'payroll', 'row': 2, 'version': initial['payroll'][0]['edit_version'],
+        'values': {'exclude_from_settlement': 1},
+    }])
+    grow, header, update = book.batch_update.call_args.args[0]['requests']
+    assert grow == {'appendDimension': {'sheetId': 1, 'dimension': 'COLUMNS', 'length': 1}}
+    assert header['updateCells']['start'] == {'sheetId': 1, 'rowIndex': 0, 'columnIndex': 22}
+    assert update['updateCells']['start'] == {'sheetId': 1, 'rowIndex': 1, 'columnIndex': 22}
+    assert update['updateCells']['rows'][0]['values'][0]['userEnteredValue'] == {'numberValue': 1}
+
+    payroll_rows[:] = [PAYROLL_FIELDS, [*regular, *([''] * 17), 1], extra]
+    excluded = load_tax_year(book, '2026')
+    assert excluded['summary']['gross_pay'] == 100_000
+    assert excluded['payroll'][0]['gross_pay'] == 2_000_000
+    assert excluded['payroll'][1]['withholding_base'] == initial['payroll'][1]['withholding_base']
+
+    payroll_rows[1][-1] = 0
+    assert load_tax_year(book, '2026')['summary']['gross_pay'] == 2_100_000
+    payroll_rows[1][-1] = 1
+    payroll_rows[2] = [*extra, *([''] * 15), 1]
+    assert load_tax_year(book, '2026')['summary'] is None

@@ -9,10 +9,11 @@ from gspread.exceptions import APIError
 from .schema import AppError
 from .withholding import TABLE_SOURCE, apply_withholding_estimates
 
-PAYROLL_FIELDS = ('tax_year month payment_type payment_label base_salary overtime_pay other_pay gross_pay '
+LEGACY_PAYROLL_FIELDS = ('tax_year month payment_type payment_label base_salary overtime_pay other_pay gross_pay '
                   'tax_free_meals national_pension health_insurance long_term_care health_adjustment '
                   'care_adjustment employment_insurance income_tax local_income_tax company_loan_deduction '
                   'total_deductions net_pay source_row note').split()
+PAYROLL_FIELDS = [*LEGACY_PAYROLL_FIELDS, 'exclude_from_settlement']
 LEGACY_MONTH_FIELDS = ('tax_year month shinhan_credit samsung_credit shinhan_welfare shinhan_debit transit shinhan_points '
                 'samsung_discount transit_discount k_pass hyundai_department lease_interest lease_prepayment source_row').split()
 MONTH_CARD_FIELDS = ['cash_receipts', 'traditional_market', 'culture_spending']
@@ -23,10 +24,10 @@ CARD_SPECIAL_FIELDS = [f'{method}_{category}' for method in ('credit', 'debit')
 MONTH_FIELDS = [*LEGACY_MONTH_FIELDS, '', *MONTH_CARD_FIELDS, *CARD_SPECIAL_FIELDS]
 CARD_SOURCE = 'https://www.law.go.kr/법령/조세특례제한법/제126조의2'
 RULE_FIELDS = 'tax_year rule_key lower_krw upper_krw rate base_krw limit_krw source_url note'.split()
-RANGES = ("'tax_payroll'!A:V", "'tax_monthly_items'", "'tax_annual'!A:C", "'tax_rules'!A:I")
+RANGES = ("'tax_payroll'", "'tax_monthly_items'", "'tax_annual'!A:C", "'tax_rules'!A:I")
 DEDUCTIONS = PAYROLL_FIELDS[9:18]
 EDITABLE = {
-    'payroll': ('tax_payroll', PAYROLL_FIELDS, [*PAYROLL_FIELDS[4:7], PAYROLL_FIELDS[8], *DEDUCTIONS]),
+    'payroll': ('tax_payroll', PAYROLL_FIELDS, [*PAYROLL_FIELDS[4:7], PAYROLL_FIELDS[8], *DEDUCTIONS, 'exclude_from_settlement']),
     'activity': ('tax_monthly_items', MONTH_FIELDS, [*LEGACY_MONTH_FIELDS[2:-1], *MONTH_CARD_FIELDS, *CARD_SPECIAL_FIELDS]),
 }
 NTS_TAX_FLOW = 'https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?mi=6444&cntntsId=7870'
@@ -260,7 +261,8 @@ def load_tax_year(book, year):
     annual = {row[0]: row[1] for row in source[2][1:] if len(row) > 1}
     annual = annual if str(annual.get('귀속 연도')) == year else {}
     applied = set()
-    summary = calculate(payroll, activity, rules, annual, applied) if payroll and rules else None
+    included_payroll = [row for row in payroll if row['exclude_from_settlement'] != 1]
+    summary = calculate(included_payroll, activity, rules, annual, applied) if included_payroll and rules else None
     withholding = None
     if year == '2026':
         family_count = decimal(annual.get('간이세액표 공제대상가족 수') or annual.get('기본공제 인원') or 1)
@@ -282,9 +284,10 @@ def indexed_tax_rows(values, kind):
         header = [*header[:len(LEGACY_MONTH_FIELDS)], '', *header[len(LEGACY_MONTH_FIELDS) + 1:]]
     legacy_month_headers = (LEGACY_MONTH_FIELDS, MONTH_FIELDS[:len(LEGACY_MONTH_FIELDS) + 1],
                             MONTH_FIELDS[:-len(CARD_SPECIAL_FIELDS)])
-    legacy = kind == 'activity' and header in legacy_month_headers
-    if header != fields and not (
-            legacy and all(len(row) <= max(len(header), len(LEGACY_MONTH_FIELDS) + 1) for row in values[1:])):
+    legacy = (kind == 'activity' and header in legacy_month_headers) or (
+        kind == 'payroll' and header == LEGACY_PAYROLL_FIELDS)
+    legacy_width = max(len(header), len(LEGACY_MONTH_FIELDS) + 1) if kind == 'activity' else len(header)
+    if header != fields and not (legacy and all(len(row) <= legacy_width for row in values[1:])):
         raise AppError('연말정산 DB의 탭과 헤더를 확인하세요.', 503, 'tax_schema')
     return {index: dict(zip(fields, row + [''] * (len(fields) - len(row))))
             for index, row in enumerate(values[1:], 2) if row and row[0] != ''}
@@ -302,7 +305,7 @@ def edit_tax_month(book, month, changes, request_id=None):
     tabs = {entry['properties']['title']: entry['properties'] for entry in metadata['sheets']}
     writes, extensions = [], {}
     seen = set()
-    card_header = []
+    header_writes = {}
     for change in changes:
         if not isinstance(change, dict):
             raise AppError('연말정산 입력을 확인하세요.')
@@ -321,6 +324,8 @@ def edit_tax_month(book, month, changes, request_id=None):
         if set(values) - set(editable) or any(
                 v is not None and (type(v) is not int or abs(v) > 9_000_000_000_000) for v in values.values()):
             raise AppError('수정 가능한 금액은 원 단위 정수로 입력하세요.')
+        if 'exclude_from_settlement' in values and (index == 0 or values['exclude_from_settlement'] not in (0, 1)):
+            raise AppError('기존 급여 기록의 연말정산 제외 여부를 확인하세요.')
         values = {key: '' if value is None else value for key, value in values.items()}
         rows = indexed_tax_rows(source[kind], kind)
         if kind == 'payroll':
@@ -363,15 +368,18 @@ def edit_tax_month(book, month, changes, request_id=None):
         sheet_id = sheet['sheetId']
         if index > sheet['gridProperties']['rowCount']:
             extensions[sheet_id] = index - sheet['gridProperties']['rowCount']
-        header_width = max(len(source[kind][0]), len(LEGACY_MONTH_FIELDS) + 1)
-        missing_fields = fields[header_width:] if kind == 'activity' else []
-        if not card_header and values.keys() & set(missing_fields):
+        header_width = len(source[kind][0])
+        if kind == 'activity':
+            header_width = max(header_width, len(LEGACY_MONTH_FIELDS) + 1)
+        missing_fields = fields[header_width:]
+        if sheet_id not in header_writes and values.keys() & set(missing_fields):
+            header_requests = header_writes[sheet_id] = []
             grid_width = sheet['gridProperties']['columnCount']
-            if grid_width < len(MONTH_FIELDS):
-                card_header.append({'appendDimension': {
-                    'sheetId': sheet_id, 'dimension': 'COLUMNS', 'length': len(MONTH_FIELDS) - grid_width,
+            if grid_width < len(fields):
+                header_requests.append({'appendDimension': {
+                    'sheetId': sheet_id, 'dimension': 'COLUMNS', 'length': len(fields) - grid_width,
                 }})
-            card_header.append({'updateCells': {
+            header_requests.append({'updateCells': {
                 'start': {'sheetId': sheet_id, 'rowIndex': 0, 'columnIndex': header_width},
                 'rows': [{'values': [{'userEnteredValue': {'stringValue': key}} for key in missing_fields]}],
                 'fields': 'userEnteredValue',
@@ -387,4 +395,5 @@ def edit_tax_month(book, month, changes, request_id=None):
     if writes:
         grow = [{'appendDimension': {'sheetId': sheet_id, 'dimension': 'ROWS', 'length': count}}
                 for sheet_id, count in extensions.items()]
-        book.batch_update({'requests': [*grow, *card_header, *writes]})
+        headers = [request for requests in header_writes.values() for request in requests]
+        book.batch_update({'requests': [*grow, *headers, *writes]})

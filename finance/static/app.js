@@ -825,8 +825,33 @@ const taxCardSpecialFields=[
 ];
 const taxPayrollFields=Object.keys(taxLabels).filter(key=>!taxActivityFields.includes(key));
 const taxPayrollInputs=taxPayrollFields.filter(key=>!['payment_label','gross_pay','total_deductions','net_pay'].includes(key));
-const primaryTaxSteps=new Set(['gross_pay','earned_income','adjusted_income','tax_base','calculated_tax','credits','decided_tax','refund']);
-function taxCardEstimate(summary) {
+const primaryTaxSteps=new Set(['gross_pay','earned_income','adjusted_income','other_deductions','tax_base','calculated_tax','credits','decided_tax','refund']);
+function taxRangeLabel(rules,keys,basis) {
+ const bands=rules.filter(rule=>keys.includes(rule.rule_key));
+ const applied=bands.find(rule=>rule.applied);
+ if (!applied) return '';
+ const lower=applied.lower_krw;
+ const upper=applied.upper_krw;
+ const hasUpper=upper!=null && upper!=='';
+ const startsAbove=bands.some(rule=>rule!==applied && rule.upper_krw!=='' && rule.upper_krw!=null
+  && Number(rule.upper_krw)===Number(lower) && Number(rule.lower_krw)<Number(lower));
+ const parts=[];
+ if (lower!=null && lower!=='' && (Number(lower)>0 || !hasUpper)) {
+  parts.push(`${money(lower)} ${startsAbove?'초과':'이상'}`);
+ }
+ if (hasUpper) parts.push(`${money(upper)} 이하`);
+ return parts.length?`${basis} ${parts.join(' · ')}`:'';
+}
+function taxBasisMarkup(basis) {
+ return basis?`<small class="caption tax-estimate-basis">${esc(basis)}</small>`:'';
+}
+function taxCardEstimate(summary,rules) {
+ const thresholdRule=rules.find(rule=>rule.rule_key==='card_threshold' && rule.applied);
+ const thresholdRatio=thresholdRule?.rate!=null && thresholdRule.rate!==''
+  ?`의 ${percentage(Number(thresholdRule.rate))}`:'';
+ const thresholdBasis=summary.card_threshold==null?'':`총급여액${thresholdRatio} 최저사용금액 ${money(summary.card_threshold)}`;
+ const generalBand=taxRangeLabel(rules,['card_cap'],'총급여액');
+ const specialBand=taxRangeLabel(rules,['card_additional_cap'],'총급여액');
  const card=summary.card_breakdown;
  const general=[
   ['특례 사용액 차감 후 신용카드 사용액',card.credit_usage],
@@ -838,17 +863,18 @@ function taxCardEstimate(summary) {
  ];
  const special=[['전통시장',card.traditional_market],['대중교통',card.public_transit],['문화체육',card.culture_spending]];
  return `<details><summary>카드 등 소득공제</summary><div class="tax-rule-children">
-  <details><summary>일반공제 ${money(summary.card_general)}</summary>
+  <details><summary>일반공제 ${money(summary.card_general)}${taxBasisMarkup(thresholdBasis)}</summary>
+   ${taxBasisMarkup(generalBand)}
    <dl class="tax-amount-details">${general.map(([name,amount])=>`<div><dt>${name}</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>
-   <p class="caption">결제수단별 공제액은 총급여 25% 기준을 적용한 후, 일반 한도를 적용하기 전의 금액입니다. 원 미만 절사 때문에 표시 금액의 합이 소계와 소폭 다를 수 있습니다.</p>
+   <p class="caption">결제수단별 공제액은 최저사용금액을 적용한 후, 일반 한도를 적용하기 전의 금액입니다. 원 미만 절사 때문에 표시 금액의 합이 소계와 소폭 다를 수 있습니다.</p>
   </details>
-  <details><summary>추가공제 ${money(summary.card_additional)}</summary>
+  <details><summary>추가공제 ${money(summary.card_additional)}${taxBasisMarkup(specialBand)}</summary>
    <dl class="tax-amount-details">${special.map(([name,amount])=>`<div><dt>${name} 공제액</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>
    <p class="caption">항목별 공제액은 한도 적용 전입니다. 추가공제 합계에는 일반 한도 초과분과 추가 한도를 적용합니다.</p>
   </details></div></details>`;
 }
-function taxEstimateLabel(key,label,summary) {
- if (key==='card_deduction' && summary.card_breakdown) return taxCardEstimate(summary);
+function taxEstimateLabel(key,label,summary,rules) {
+ if (key==='card_deduction' && summary.card_breakdown) return taxCardEstimate(summary,rules);
  const insurance=summary.insurance_breakdown || {};
  const credits=summary.credit_breakdown || {};
  const breakdowns={
@@ -857,13 +883,21 @@ function taxEstimateLabel(key,label,summary) {
   lease_deduction:[['전세이자',summary.lease_interest],['전세중도상환',summary.lease_prepayment],
    ['합산 원리금',summary.lease_interest+summary.lease_prepayment]],
   card_deduction:[['일반공제',summary.card_general],['추가공제',summary.card_additional]],
-  credits:[['근로소득세액공제',credits.earned_income],['연금계좌',credits.pension_account],['교육비',credits.education],
+  credits:[['근로소득세액공제',credits.earned_income,[
+    taxRangeLabel(rules,['earned_credit_cap'],'한도 적용 총급여액'),
+    taxRangeLabel(rules,['earned_credit_low','earned_credit_high'],'공제율 적용 산출세액'),
+   ].filter(Boolean).join(' / ')],['연금계좌',credits.pension_account,taxRangeLabel(rules,['pension_credit'],'총급여액')],['교육비',credits.education],
    ['기부금',credits.donation],['보험료',credits.insurance],['의료비',credits.medical],['월세액',credits.rent]],
  };
  const rows=breakdowns[key];
- if (!rows) return key==='personal_deduction'?`${label} · ${summary.personal_count}인`:label;
+ if (!rows) {
+  if (key==='personal_deduction') return `${label} · ${summary.personal_count}인`;
+  const ranges={earned_deduction:['earned_income_deduction','총급여액'],calculated_tax:['income_tax','과세표준']};
+  const range=ranges[key];
+  return range?`${label}${taxBasisMarkup(taxRangeLabel(rules,[range[0]],range[1]))}`:label;
+ }
  return `<details><summary>${label}</summary><dl class="tax-amount-details">
-  ${rows.map(([name,amount])=>`<div><dt>${name}</dt><dd>${amount==null?'—':money(amount)}</dd></div>`).join('')}</dl>
+  ${rows.map(([name,amount,basis])=>`<div><dt>${name}${taxBasisMarkup(basis)}</dt><dd>${amount==null?'—':money(amount)}</dd></div>`).join('')}</dl>
   ${key==='credits'?'<p class="caption">합계는 원 미만 절사 전 금액으로 계산합니다.</p>':''}</details>`;
 }
 function taxReferenceSummary(activity,summary) {
@@ -904,7 +938,7 @@ function taxPage(data, selectedMonth) {
  const estimate=summary?`<div class="table-wrap"><table class="tax-estimate">
   <thead><tr><th scope="col">항목</th><th scope="col">금액</th></tr></thead>
   <tbody>${steps.map(([key,item])=>`<tr class="${primaryTaxSteps.has(key)?'tax-primary-step':''}">
-   <th scope="row">${taxEstimateLabel(key,item,summary)}</th><td>${money(summary[key])}</td></tr>`).join('')}</tbody></table></div>`
+   <th scope="row">${taxEstimateLabel(key,item,summary,rules)}</th><td>${money(summary[key])}</td></tr>`).join('')}</tbody></table></div>`
   :`<p class="caption">${payroll.length && payroll.every(row=>row.exclude_from_settlement===1)
    ?'연말정산 계산에 포함된 급여 기록이 없습니다.':'이 귀속연도의 급여와 세율 기준이 모두 있어야 계산할 수 있습니다.'}</p>`;
  const months=Array.from({length:12},(_,index)=>year+'-'+String(index+1).padStart(2,'0'));

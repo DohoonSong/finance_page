@@ -73,3 +73,5 @@
 `PATCH /actual-transactions?month=YYYY-MM`의 본문은 `source_id`와 불리언 `selected`입니다. 선택한 달의 소비 거래에만 적용되며, 선택 상태는 기존 Google Sheets의 `settings` 탭에 저장합니다. 가져온 거래에는 체크를 기록하지 않습니다. 월별 조회 결과에는 거래별 `event_expense`가 포함됩니다.
 
 `POST /closings/<month>/actual-preview`는 선택 월의 예산과 실제 수입·지출 집계를 미리 보여줍니다. `POST /closings/<month>/actual-finalize`에 미리보기의 `expected_version`, `data_hash`, 선택 `memo`를 전달하면 해당 시점의 비교 입력과 이벤트 지출 표시를 새 리비전으로 확정합니다. `PATCH /closings/<month>/memo`는 `expected_version`과 `memo`로 메모만 새 리비전에 저장합니다. `GET /closings/<month>`의 `snapshots`에서 리비전별 저장 내역을 조회합니다.
+
+`GET /tax-settlement?year=YYYY`는 연간 예상 세액과 월별 급여·참고 항목을 반환합니다. `PATCH /tax-settlement/YYYY-MM`의 `changes`에는 `kind` (`payroll` 또는 `activity`), `row`, `version`, 원 단위 정수 또는 `null`인 `values`를 전달합니다. 해당 월에 정기급여나 참고 행이 없으면 `row: 0`으로 생성할 수 있습니다.

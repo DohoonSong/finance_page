@@ -1,0 +1,34 @@
+from unittest.mock import Mock
+
+import pytest
+
+from finance.schema import AppError
+from finance.tax_settlement import MONTH_FIELDS, PAYROLL_FIELDS, edit_tax_month, row_version
+
+
+def test_month_edit_preserves_payroll_formulas_and_adds_missing_reference_row():
+    book = Mock()
+    payroll = dict.fromkeys(PAYROLL_FIELDS, '')
+    payroll.update(tax_year=2026, month='2026-11', payment_type='regular',
+                   payment_label='정기급여', base_salary=100, gross_pay=100, net_pay=100)
+    book.values_batch_get.return_value = {'valueRanges': [
+        {'values': [PAYROLL_FIELDS, list(payroll.values())]}, {'values': [MONTH_FIELDS]},
+    ]}
+    book.fetch_sheet_metadata.return_value = {'sheets': [
+        {'properties': {'sheetId': 1, 'title': 'tax_payroll', 'gridProperties': {'rowCount': 500}}},
+        {'properties': {'sheetId': 2, 'title': 'tax_monthly_items', 'gridProperties': {'rowCount': 500}}},
+    ]}
+    payroll_edit = {'kind': 'payroll', 'row': 2, 'version': row_version(payroll, PAYROLL_FIELDS),
+                    'values': {'base_salary': 150}}
+    reference_edit = {'kind': 'activity', 'row': 0, 'values': {'transit': 25}}
+    with pytest.raises(AppError, match='다른 변경'):
+        edit_tax_month(book, '2026-11', [{**payroll_edit, 'version': 'stale'}, reference_edit])
+    book.batch_update.assert_not_called()
+    edit_tax_month(book, '2026-11', [payroll_edit, reference_edit])
+
+    requests = book.batch_update.call_args.args[0]['requests']
+    existing_payroll = [request['updateCells'] for request in requests if request['updateCells']['start']['sheetId'] == 1]
+    assert len(existing_payroll) == 1
+    assert existing_payroll[0]['start'] == {'sheetId': 1, 'rowIndex': 1, 'columnIndex': 4}
+    assert existing_payroll[0]['rows'][0]['values'][0]['userEnteredValue'] == {'numberValue': 150}
+    assert len(requests) == 4

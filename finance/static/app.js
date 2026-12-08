@@ -716,6 +716,7 @@ function taxTable(rows, fields) {
  return `<div class="table-wrap"><table><thead><tr>${fields.map(key=>`<th scope="col">${taxLabels[key]}</th>`).join('')}</tr></thead>
   <tbody>${rows.map(row=>`<tr>${fields.map(key=>`<td>${key==='payment_label'?esc(row[key]):row[key]==null?'—':money(row[key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
+let taxView=null;
 const taxRuleLabels={
  earned_income_deduction:'근로소득공제', income_tax:'과세표준별 세율', personal_deduction:'기본공제',
  housing_savings:'주택마련저축', lease_repayment:'임차원리금상환 및 합산 한도', local_income_tax:'지방소득세',
@@ -725,44 +726,108 @@ const taxRuleLabels={
  pension_credit:'연금계좌', education_credit:'교육비', donation_credit:'기부금',
  insurance_credit:'보험료', medical_credit:'의료비', rent_credit:'월세액',
 };
-function taxRuleTable(rules) {
+function taxRuleGroups(rules) {
  if (!rules.length) return '<p class="caption">이 귀속연도의 기준이 등록되지 않았습니다.</p>';
+ const groups=new Map();
+ for (const rule of rules) {
+  const label=taxRuleLabels[rule.rule_key] || rule.rule_key;
+  if (!groups.has(label)) groups.set(label,[]);
+  groups.get(label).push(rule);
+ }
+ return [...groups].map(([label,entries])=>`<details class="actual-table tax-rule">
+  <summary>${esc(label)}</summary>${taxRuleTable(entries)}</details>`).join('');
+}
+function taxRuleTable(rules) {
  const won=value=>value==null || value===''?'—':money(value);
  return `<div class="table-wrap"><table>
-  <thead><tr><th scope="col">항목</th><th scope="col">하한</th><th scope="col">상한</th><th scope="col">비율</th><th scope="col">기준액</th>
+  <thead><tr><th scope="col">하한</th><th scope="col">상한</th><th scope="col">비율</th><th scope="col">기준액</th>
   <th scope="col">한도</th><th scope="col">근거</th></tr></thead><tbody>
-  ${rules.map(rule=>`<tr><td>${esc(taxRuleLabels[rule.rule_key] || rule.rule_key)}</td>
+  ${rules.map(rule=>`<tr>
    <td>${won(rule.lower_krw)}</td><td>${won(rule.upper_krw)}</td><td>${rule.rate===''?'—':percentage(Number(rule.rate))}</td>
-   <td>${won(rule.base_krw)}</td><td>${won(rule.limit_krw)}</td><td title="${esc(rule.note)}">${/^https:\/\//i.test(rule.source_url)
-    ?`<a href="${esc(rule.source_url)}" target="_blank" rel="noopener noreferrer">근거 보기</a>`:'—'}</td></tr>`).join('')}
+   <td>${won(rule.base_krw)}</td><td>${won(rule.limit_krw)}</td><td >${/^https:\/\//i.test(rule.source_url)
+    ?`<a href="${esc(rule.source_url)}" target="_blank" rel="noopener noreferrer">근거 보기</a>`:'—'}${rule.note?`<span class="caption"> ${esc(rule.note)}</span>`:''}</td></tr>`).join('')}
   </tbody></table></div>`;
 }
+const taxActivityFields=Object.keys(taxLabels).slice(Object.keys(taxLabels).indexOf('shinhan_credit'));
+const taxPayrollFields=Object.keys(taxLabels).filter(key=>!taxActivityFields.includes(key));
+const taxPayrollInputs=taxPayrollFields.filter(key=>!['payment_label','gross_pay','total_deductions','net_pay'].includes(key));
+const primaryTaxSteps=new Set(['gross_pay','earned_income','adjusted_income','tax_base','calculated_tax','credits','decided_tax','refund']);
 function taxPage(data, selectedMonth) {
- const {year,payroll,activity,rules,summary,annual_inputs_available,database_url}=data;
+ const {year,payroll,activity,rules,summary,annual_inputs_available,database_url,method_url}=data;
  const regularMonths=new Set(payroll.filter(row=>row.payment_type==='regular').map(row=>row.month));
  const steps=[
   ['gross_pay','총급여액'],['earned_deduction','근로소득공제'],['earned_income','근로소득액'],['personal_deduction','기본공제'],
-  ['social_deduction','사회보험료 공제'],['housing_deduction','주택 관련 소득공제'],['adjusted_income','차감소득금액'],
-  ['card_deduction','카드 등 소득공제'],['tax_base','과세표준'],['calculated_tax','산출세액'],['credits','세액공제 합계'],
-  ['decided_tax','결정세액'],['local_tax','결정지방세'],['prepaid_tax','기납부세액'],['refund','예상 환급액'],
+  ['personal_extra','추가 인적공제'],['social_deduction','연금보험료·사회보험료 공제'],
+  ['lease_deduction','임차원리금상환 공제'],['adjusted_income','차감소득금액'],
+  ['housing_deduction','주택마련저축 공제'],['card_deduction','카드 등 소득공제'],
+  ['other_deductions','그 밖의 소득공제 합계'],['deduction_excess','소득공제 종합한도초과액'],
+  ['tax_base','과세표준'],['calculated_tax','산출세액'],['tax_reduction','세액감면'],['credits','세액공제'],
+  ['decided_tax','결정세액'],['local_tax','결정지방세'],['prepaid_tax','기납부세액'],
+  ['special_paid','납부특례세액'],['refund','예상 환급액'],
  ];
- const estimate=summary?table(steps.map(([key,item])=>({item,amount:summary[key]})),['item','amount'])
+ const estimate=summary?`<div class="table-wrap"><table class="tax-estimate">
+  <thead><tr><th scope="col">항목</th><th scope="col">금액</th></tr></thead>
+  <tbody>${steps.map(([key,item])=>`<tr class="${primaryTaxSteps.has(key)?'tax-primary-step':''}">
+   <th scope="row">${item}</th><td>${money(summary[key])}</td></tr>`).join('')}</tbody></table></div>`
   :'<p class="caption">이 귀속연도의 급여와 세율 기준이 모두 있어야 계산할 수 있습니다.</p>';
  const months=Array.from({length:12},(_,index)=>year+'-'+String(index+1).padStart(2,'0'));
- const activityFields=Object.keys(taxLabels).slice(Object.keys(taxLabels).indexOf('shinhan_credit'));
- const payrollFields=Object.keys(taxLabels).filter(key=>!activityFields.includes(key));
  const monthly=months.map((month,index)=>{
   const payments=payroll.filter(row=>row.month===month).sort((a,b)=>Number(b.payment_type==='regular')-Number(a.payment_type==='regular'));
   const reference=activity.filter(row=>row.month===month);
   return `<details class="tax-month actual-table" ${month===selectedMonth?'open':''}><summary>${index+1}월 · ${regularMonths.has(month)?'입력 완료':'정기급여 미입력'}</summary>
-   ${payments.length?taxTable(payments,payrollFields):'<p class="caption">급여 기록이 없습니다.</p>'}
-   ${reference.length?`<h3>월별 참고 항목</h3>${taxTable(reference,activityFields)}`:''}</details>`;
+   ${writable && database_url?`<button type="button" data-tax-edit="${month}">${index+1}월 수정</button>`:''}
+   ${payments.length?taxTable(payments,taxPayrollFields):'<p class="caption">급여 기록이 없습니다.</p>'}
+   ${reference.length?`<h3>월별 참고 항목</h3>${taxTable(reference,taxActivityFields)}`:''}</details>`;
  }).join('');
- return panel(year+'년 연말정산 예상',estimate,'',
+ return panel(year+'년 연말정산 예상',estimate,method_url && /^https:\/\//i.test(method_url)
+  ?`<a href="${esc(method_url)}" target="_blank" rel="noopener noreferrer">국세청 계산 순서</a>`:'',
   `정기급여 ${regularMonths.size}/12개월 입력 · ${annual_inputs_available?'연간 입력 반영':'연간 추가 공제 입력 없음'} · 양수는 환급, 음수는 추가 납부입니다. 지출 공제의 자격은 별도로 확인해야 합니다.`)
   +panel('월별 급여명세',monthly)
-  +panel('공제·세율 기준',taxRuleTable(rules),database_url
+  +panel('공제·세율 기준',taxRuleGroups(rules),database_url
    ?`<a href="${esc(database_url)}" target="_blank" rel="noopener noreferrer">Google Sheets에서 기준 관리</a>`:'','선택한 귀속연도의 Google Sheets 기준으로 계산합니다. 일부 세액공제와 카드 공제는 원본의 추정 방식을 사용합니다.');
+}
+function openTaxMonth(month) {
+ const payroll=taxView.payroll.filter(row=>row.month===month);
+ if (!payroll.some(row=>row.payment_type==='regular')) payroll.unshift({payment_label:'정기급여'});
+ const activity=taxView.activity.filter(row=>row.month===month);
+ if (!activity.length) activity.push({});
+ const rows=[
+  ...payroll.map(row=>({row,kind:'payroll',fields:taxPayrollInputs,title:row.payment_label})),
+  ...activity.map(row=>({row,kind:'activity',fields:taxActivityFields,title:'월별 참고 항목'})),
+ ];
+ editor={batch:'tax-month',month,rows};
+ $('#editor').classList.remove('dividend-batch-dialog');
+ $('#editor-title').textContent=month+' 급여·참고 항목 수정';
+ $('#editor-error').textContent='';
+ $('#editor-fields').innerHTML=rows.map(({row,fields,title},index)=>`<fieldset class="amount-batch-row tax-edit-row" data-tax-row="${index}">
+  <legend>${esc(title)}</legend>
+  ${fields.map(key=>`<label>${taxLabels[key]}<input name="${key}" type="number" step="1" min="-9000000000000"
+   max="9000000000000" value="${esc(row[key] ?? '')}"></label>`).join('')}</fieldset>`).join('');
+ $('#editor').showModal();
+}
+async function saveTaxMonth(form) {
+ const {month,rows}=editor;
+ const changes=[];
+ for (const group of form.querySelectorAll('[data-tax-row]')) {
+  const {row,kind,fields}=rows[Number(group.dataset.taxRow)];
+  const values={};
+  for (const key of fields) {
+   const input=$(`[name="${key}"]`,group);
+   const value=input.value===''?null:input.valueAsNumber;
+   if (value!==(row[key] ?? null)) values[key]=value;
+  }
+  if (Object.keys(values).length) changes.push({kind,row:row.edit_row || 0,version:row.edit_version,values});
+ }
+ if (!changes.length) {
+  $('#editor-error').textContent='변경한 항목이 없습니다.';
+  return;
+ }
+ await api('/tax-settlement/'+month,'PATCH',{changes});
+ $('#editor').close();
+ message('급여와 월별 참고 항목을 저장했습니다.');
+ await render();
+ const section=$(`[data-tax-edit="${month}"]`)?.closest('details');
+ if (section) section.open=true;
 }
 async function render(focusFilter=null) {
  const sequence=++loadSequence;
@@ -865,7 +930,10 @@ async function render(focusFilter=null) {
     +panel('계좌별 월마감 비교',closingAccountTables(monthly),'','각 월의 최신 마감 기준입니다. 대출은 등록된 대출 항목별로 표시합니다.')
     +panel('리비전 이력',table(rows,['month','revision','status','assets_total','closing_loans','budget_balance','closed_at']));
   } else if(page==='tax') {
-   html=taxPage(await api('/tax-settlement?year='+encodeURIComponent(year)),month);
+   const data=await api('/tax-settlement?year='+encodeURIComponent(year));
+   if (sequence!==loadSequence) return;
+   taxView=data;
+   html=taxPage(data,month);
   } else if(page==='settings') {
    const s=await api('/settings');
    settings=s;
@@ -1158,6 +1226,10 @@ $('#editor-fields').addEventListener('click',e=>{
 $('#editor-form').addEventListener('submit',async e=>{
  e.preventDefault();const save=$('#editor-save');save.disabled=true;$('#editor-error').textContent='';
  try {
+  if (editor.batch==='tax-month') {
+   await saveTaxMonth(e.target);
+   return;
+  }
   if (editor.batch==='amounts') {
    await saveAmountBatch(e.target);
    return;
@@ -1258,7 +1330,10 @@ workspace.addEventListener('click',async e=>{
  }
  el.disabled=true;
  try {
-  if(el.dataset.add==='dividends') openDividendBatch();
+  if(el.dataset.taxEdit){
+   if (!workspace.hasAttribute('aria-busy')) openTaxMonth(el.dataset.taxEdit);
+  }
+  else if(el.dataset.add==='dividends') openDividendBatch();
   else if(el.dataset.add) await openEditor(el.dataset.add,null,el.dataset.flowType);
   else if(el.dataset.addBudgetChild){
    const parent=collections.budgets.find(row=>row.budget_id===el.dataset.addBudgetChild);

@@ -269,3 +269,13 @@ input.expense-event-checkbox, .expense-event-toggle input {
  .topbar-actions { gap: .45rem; }
  .topbar .badge { display: none; }
 }
+
+.tax-estimate tbody th { font: inherit; }
+.tax-estimate .tax-primary-step > * {
+ background: var(--soft);
+ color: var(--ink);
+ font-weight: 700;
+}
+.tax-rule > summary, .tax-month > summary { cursor: pointer; }
+.tax-month > button { margin: .5rem 0; }
+.tax-edit-row { grid-column: 1 / -1; }

@@ -1,5 +1,7 @@
 """Year-end payroll estimate using the configured Sheets rule rows."""
 from collections import defaultdict
+from hashlib import sha256
+import json
 from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 
 from gspread.exceptions import APIError
@@ -15,6 +17,11 @@ MONTH_FIELDS = ('tax_year month shinhan_credit samsung_credit shinhan_welfare sh
 RULE_FIELDS = 'tax_year rule_key lower_krw upper_krw rate base_krw limit_krw source_url note'.split()
 RANGES = ("'tax_payroll'!A:V", "'tax_monthly_items'!A:O", "'tax_annual'!A:C", "'tax_rules'!A:I")
 DEDUCTIONS = PAYROLL_FIELDS[9:18]
+EDITABLE = {
+    'payroll': ('tax_payroll', PAYROLL_FIELDS, [*PAYROLL_FIELDS[4:7], PAYROLL_FIELDS[8], *DEDUCTIONS]),
+    'activity': ('tax_monthly_items', MONTH_FIELDS, MONTH_FIELDS[2:-1]),
+}
+NTS_TAX_FLOW = 'https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?mi=6444&cntntsId=7870'
 
 
 def decimal(value):
@@ -76,6 +83,7 @@ def calculate(payroll, activity, rules, inputs):
                            band('earned_income_deduction', gross))
     earned = gross - earned_deduction
     personal = decimal(rule_for('personal_deduction')['base_krw']) * entered('기본공제 인원', 1)
+    personal_extra = entered('추가 인적공제')
     social = sum(payroll_sum(field) for field in DEDUCTIONS[:6])
     housing = rule_for('housing_savings')
     housing_paid = entered('주택마련저축 공제 기초 입력')
@@ -83,8 +91,10 @@ def calculate(payroll, activity, rules, inputs):
                          if gross <= decimal(housing['upper_krw']) else Decimal(0))
     lease = rule_for('lease_repayment')
     lease_deduction = activity_sum('lease_interest', 'lease_prepayment') * decimal(lease['rate'])
-    housing_total = min(housing_deduction + lease_deduction, decimal(lease['limit_krw']))
-    adjusted = earned - personal - social - housing_total
+    lease_limit = decimal(lease['limit_krw'])
+    lease_deduction = min(lease_deduction, lease_limit)
+    housing_deduction = min(housing_deduction, lease_limit - lease_deduction)
+    adjusted = earned - personal - personal_extra - social - lease_deduction
 
     threshold = gross * rate('card_threshold')
     credit_spending = activity_sum('shinhan_credit', 'samsung_credit', 'shinhan_welfare')
@@ -93,7 +103,9 @@ def calculate(payroll, activity, rules, inputs):
     card = min(decimal(rule_for('card_cap', gross)['base_krw']),
                credit_deduction + debit_deduction + entered('현금 사용액') * rate('cash_receipt'))
     card += (entered('전통시장 사용액') + activity_sum('transit')) * rate('traditional_transit')
-    tax_base = max(0, whole(adjusted - card - entered('벤처기업출자 공제')))
+    other_deductions = housing_deduction + card + entered('벤처기업출자 공제')
+    deduction_excess = entered('소득공제 종합한도초과액')
+    tax_base = max(0, whole(adjusted - other_deductions + deduction_excess))
     calculated = whole(band('income_tax', tax_base))
 
     low = rule_for('earned_credit_low')
@@ -112,25 +124,38 @@ def calculate(payroll, activity, rules, inputs):
                + min(entered('보험료'), decimal(insurance['limit_krw'])) * decimal(insurance['rate'])
                + max(0, entered('의료비') - gross * decimal(medical['base_krw'])) * decimal(medical['rate'])
                + entered('월세액') * rate('rent_credit'))
-    due = max(0, whole(calculated - credits))
+    reduction = entered('세액감면')
+    due = max(0, whole(calculated - reduction - credits))
     local_due = whole(due * rate('local_income_tax'))
     paid, local_paid = payroll_sum('income_tax'), payroll_sum('local_income_tax')
-    refund = 10 * (whole((paid - due) / 10) + whole((local_paid - local_due) / 10))
+    special_paid = entered('납부특례세액')
+    refund = 10 * (whole((paid + special_paid - due) / 10) + whole((local_paid - local_due) / 10))
     return dict(gross_pay=whole(gross), earned_deduction=whole(earned_deduction), earned_income=whole(earned),
-                personal_deduction=whole(personal), social_deduction=whole(social), housing_deduction=whole(housing_total),
+                personal_deduction=whole(personal), personal_extra=whole(personal_extra), social_deduction=whole(social),
+                lease_deduction=whole(lease_deduction), housing_deduction=whole(housing_deduction),
+                other_deductions=whole(other_deductions), deduction_excess=whole(deduction_excess),
                 adjusted_income=whole(adjusted), card_deduction=whole(card), tax_base=tax_base,
-                calculated_tax=calculated, credits=whole(credits), decided_tax=due, local_tax=local_due,
-                prepaid_tax=whole(paid + local_paid), refund=refund)
+                calculated_tax=calculated, tax_reduction=whole(reduction), credits=whole(credits), decided_tax=due, local_tax=local_due,
+                prepaid_tax=whole(paid + local_paid), special_paid=whole(special_paid), refund=refund)
+
+
+def read_tax_ranges(book, ranges):
+    try:
+        result = book.values_batch_get(ranges, params={'valueRenderOption': 'UNFORMATTED_VALUE'})
+    except APIError as exc:
+        raise AppError('연말정산 DB를 불러오지 못했습니다. 시트 구성과 접근 권한을 확인하세요.', 503, 'tax_db') from exc
+    return [item.get('values', []) for item in result['valueRanges']]
 
 
 def load_tax_year(book, year):
-    try:
-        result = book.values_batch_get(RANGES, params={'valueRenderOption': 'UNFORMATTED_VALUE'})
-    except APIError as exc:
-        raise AppError('연말정산 DB를 불러오지 못했습니다. 시트 구성과 접근 권한을 확인하세요.', 503, 'tax_db') from exc
-    source = [item.get('values', []) for item in result['valueRanges']]
-    payroll, activity, _, rules = [records(values, fields) if fields else values for values, fields in
-                                   zip(source, (PAYROLL_FIELDS, MONTH_FIELDS, None, RULE_FIELDS))]
+    source = read_tax_ranges(book, RANGES)
+    def editable_rows(kind, values):
+        return [{**row, 'edit_row': index, 'edit_version': row_version(row, EDITABLE[kind][1])}
+                for index, row in indexed_tax_rows(values, kind).items()]
+
+    payroll = editable_rows('payroll', source[0])
+    activity = editable_rows('activity', source[1])
+    rules = records(source[3], RULE_FIELDS)
     payroll, activity, rules = [[row for row in rows if str(row['tax_year']) == year]
                                 for rows in (payroll, activity, rules)]
     for row in payroll:
@@ -139,10 +164,83 @@ def load_tax_year(book, year):
         row['net_pay'] = whole(row['gross_pay'] + decimal(row['tax_free_meals']) - row['total_deductions'])
     for row in payroll + activity:
         for key, value in row.items():
-            if key not in ('tax_year', 'month', 'payment_type', 'payment_label', 'source_row', 'note'):
+            if key not in ('tax_year', 'month', 'payment_type', 'payment_label', 'source_row', 'note', 'edit_row', 'edit_version'):
                 row[key] = whole(decimal(value)) if value not in (None, '') else None
     annual = {row[0]: row[1] for row in source[2][1:] if len(row) > 1}
     annual = annual if str(annual.get('귀속 연도')) == year else {}
     summary = calculate(payroll, activity, rules, annual) if payroll and rules else None
     return {'year': year, 'payroll': payroll, 'activity': activity, 'rules': rules,
-            'summary': summary, 'annual_inputs_available': bool(annual)}
+            'summary': summary, 'annual_inputs_available': bool(annual), 'method_url': NTS_TAX_FLOW}
+
+
+def indexed_tax_rows(values, kind):
+    fields = EDITABLE[kind][1]
+    if not values or values[0] != fields:
+        raise AppError('연말정산 DB의 탭과 헤더를 확인하세요.', 503, 'tax_schema')
+    return {index: dict(zip(fields, row + [''] * (len(fields) - len(row))))
+            for index, row in enumerate(values[1:], 2) if row and row[0] != ''}
+
+
+def row_version(row, fields):
+    return sha256(json.dumps([row.get(key, '') for key in fields], ensure_ascii=False).encode()).hexdigest()
+
+
+def edit_tax_month(book, month, changes):
+    if not isinstance(changes, list) or not 1 <= len(changes) <= 50:
+        raise AppError('수정할 급여 또는 참고 항목을 선택하세요.')
+    source = dict(zip(EDITABLE, read_tax_ranges(book, RANGES[:2])))
+    metadata = book.fetch_sheet_metadata(params={'fields': 'sheets(properties(sheetId,title,gridProperties(rowCount)))'})
+    tabs = {entry['properties']['title']: entry['properties'] for entry in metadata['sheets']}
+    writes, extensions = [], {}
+    seen = set()
+    for change in changes:
+        if not isinstance(change, dict):
+            raise AppError('연말정산 입력을 확인하세요.')
+        kind, index = change.get('kind'), change.get('row')
+        values = change.get('values')
+        if (not isinstance(kind, str) or kind not in EDITABLE or type(index) is not int or index < 0
+                or (kind, index) in seen or not isinstance(values, dict) or not values):
+            raise AppError('연말정산 입력을 확인하세요.')
+        seen.add((kind, index))
+        tab, fields, editable = EDITABLE[kind]
+        if set(values) - set(editable) or any(
+                v is not None and (type(v) is not int or abs(v) > 9_000_000_000_000) for v in values.values()):
+            raise AppError('수정 가능한 금액은 원 단위 정수로 입력하세요.')
+        values = {key: '' if value is None else value for key, value in values.items()}
+        rows = indexed_tax_rows(source[kind], kind)
+        sheet = tabs[tab]
+        if index:
+            current = rows.get(index)
+            if current is None or current['month'] != month:
+                raise AppError('수정할 기록을 찾지 못했습니다. 새로고침하세요.', 409, 'tax_conflict')
+            values = {key: value for key, value in values.items() if value != current[key]}
+            if not values:
+                continue
+            if change.get('version') != row_version(current, fields):
+                raise AppError('다른 변경이 있습니다. 새로고침 후 다시 시도하세요.', 409, 'tax_conflict')
+        else:
+            existing = any(row['month'] == month and (kind == 'activity' or row['payment_type'] == 'regular')
+                           for row in rows.values())
+            if existing:
+                raise AppError('이미 해당 월 기록이 있습니다. 새로고침하세요.', 409, 'tax_conflict')
+            index = len(source[kind]) + 1
+            values.update(tax_year=int(month[:4]), month=month)
+            if kind == 'payroll':
+                values.update(payment_type='regular', payment_label='정기급여',
+                              gross_pay=f'=SUM(E{index}:G{index})', total_deductions=f'=SUM(J{index}:R{index})',
+                              net_pay=f'=H{index}+I{index}-S{index}')
+        sheet_id = sheet['sheetId']
+        if index > sheet['gridProperties']['rowCount']:
+            extensions[sheet_id] = index - sheet['gridProperties']['rowCount']
+        for key, value in values.items():
+            cell = ({'numberValue': value} if type(value) is int else
+                    {'formulaValue' if value.startswith('=') else 'stringValue': value})
+            writes.append({'updateCells': {
+                'start': {'sheetId': sheet_id, 'rowIndex': index - 1, 'columnIndex': fields.index(key)},
+                'rows': [{'values': [{'userEnteredValue': cell} if value != '' else {}]}],
+                'fields': 'userEnteredValue',
+            }})
+    if writes:
+        grow = [{'appendDimension': {'sheetId': sheet_id, 'dimension': 'ROWS', 'length': count}}
+                for sheet_id, count in extensions.items()]
+        book.batch_update({'requests': [*grow, *writes]})

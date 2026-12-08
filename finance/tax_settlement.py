@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation, ROUND_FLOOR
 from gspread.exceptions import APIError
 
 from .schema import AppError
+from .withholding import TABLE_SOURCE, apply_withholding_estimates
 
 PAYROLL_FIELDS = ('tax_year month payment_type payment_label base_salary overtime_pay other_pay gross_pay '
                   'tax_free_meals national_pension health_insurance long_term_care health_adjustment '
@@ -260,12 +261,18 @@ def load_tax_year(book, year):
     annual = annual if str(annual.get('귀속 연도')) == year else {}
     applied = set()
     summary = calculate(payroll, activity, rules, annual, applied) if payroll and rules else None
+    withholding = None
+    if year == '2026':
+        family_count = decimal(annual.get('간이세액표 공제대상가족 수') or annual.get('기본공제 인원') or 1)
+        if family_count == whole(family_count) and 1 <= family_count <= 11:
+            withholding = {'family_count': int(family_count), 'source_url': TABLE_SOURCE}
+            apply_withholding_estimates(payroll, int(family_count))
     for row in payroll:
         if row['payment_type'] != 'extra':
             row.pop('other_pay')
     rules = [{**rule, 'applied': id(rule) in applied} for rule in rules]
     return {'year': year, 'payroll': payroll, 'activity': activity, 'rules': rules,
-            'summary': summary, 'annual_inputs_available': bool(annual), 'method_url': NTS_TAX_FLOW}
+            'summary': summary, 'withholding': withholding, 'annual_inputs_available': bool(annual), 'method_url': NTS_TAX_FLOW}
 
 
 def indexed_tax_rows(values, kind):

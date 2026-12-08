@@ -715,8 +715,11 @@ const taxLabels = {
  credit_market:'신용카드 전통시장', credit_transit:'신용카드 대중교통', credit_culture:'신용카드 문화체육',
  debit_market:'체크카드 전통시장', debit_transit:'체크카드 대중교통', debit_culture:'체크카드 문화체육',
 };
+const withholdingLabels={
+ withholding_base:'간이세액표 적용 급여', estimated_income_tax:'예상 소득세', estimated_local_tax:'예상 지방소득세',
+};
 function taxTable(rows, fields) {
- return `<div class="table-wrap"><table><thead><tr>${fields.map(key=>`<th scope="col">${taxLabels[key]}</th>`).join('')}</tr></thead>
+ return `<div class="table-wrap"><table><thead><tr>${fields.map(key=>`<th scope="col">${taxLabels[key] ?? withholdingLabels[key]}</th>`).join('')}</tr></thead>
   <tbody>${rows.map(row=>`<tr>${fields.map(key=>`<td>${key==='payment_label'?esc(row[key]):row[key]==null?'—':money(row[key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
 }
 let taxView=null;
@@ -880,7 +883,7 @@ function taxReferenceSummary(activity,summary) {
   ${summaryTable('참고 항목',taxActivityFields.map(key=>[taxLabels[key],[key]]))}</details>`;
 }
 function taxPage(data, selectedMonth) {
- const {year,payroll,activity,rules,summary,annual_inputs_available,database_url,method_url}=data;
+ const {year,payroll,activity,rules,summary,annual_inputs_available,database_url,method_url,withholding}=data;
  const regularMonths=new Set(payroll.filter(row=>row.payment_type==='regular').map(row=>row.month));
  const steps=[
   ['gross_pay','총급여액'],['earned_deduction','근로소득공제'],['earned_income','근로소득액'],['personal_deduction','기본공제'],
@@ -901,17 +904,22 @@ function taxPage(data, selectedMonth) {
  const monthly=months.map((month,index)=>{
   const payments=payroll.filter(row=>row.month===month).sort((a,b)=>Number(b.payment_type==='regular')-Number(a.payment_type==='regular'));
   const reference=activity.filter(row=>row.month===month);
+  const paymentFields=taxPayrollFields.filter(key=>key!=='other_pay' || payments.some(row=>row.payment_type==='extra'));
+  if (withholding) paymentFields.push(...Object.keys(withholdingLabels));
   return `<details class="tax-month actual-table" ${month===selectedMonth?'open':''}><summary>${index+1}월 · ${regularMonths.has(month)?'입력 완료':'정기급여 미입력'}</summary>
    ${writable && database_url?`<button type="button" data-tax-edit="${month}">${index+1}월 수정</button> <button type="button" data-tax-extra="${month}">+ 별도지급</button>`:''}
    ${writable && database_url?payments.filter(row=>row.payment_type==='extra').map(row=>
     `<button type="button" data-tax-extra="${month}" data-tax-extra-row="${row.edit_row}">${esc(row.payment_label)} 수정</button>`).join(' '):''}
-   ${payments.length?taxTable(payments,taxPayrollFields.filter(key=>key!=='other_pay' || payments.some(row=>row.payment_type==='extra'))):'<p class="caption">급여 기록이 없습니다.</p>'}
+   ${payments.length?taxTable(payments,paymentFields):'<p class="caption">급여 기록이 없습니다.</p>'}
    ${reference.length?`<h3>월별 참고 항목</h3>${taxTable(reference,taxActivityFields)}`:''}</details>`;
  }).join('');
  return panel(year+'년 연말정산 예상',estimate,method_url && /^https:\/\//i.test(method_url)
   ?`<a href="${esc(method_url)}" target="_blank" rel="noopener noreferrer">국세청 계산 순서</a>`:'',
   `정기급여 ${regularMonths.size}/12개월 입력 · ${annual_inputs_available?'연간 입력 반영':'연간 추가 공제 입력 없음'} · 양수는 환급, 음수는 추가 납부입니다. 지출 공제의 자격은 별도로 확인해야 합니다.`)
-  +panel('월별 급여명세',taxReferenceSummary(activity,summary)+monthly)
+  +panel('월별 급여명세',taxReferenceSummary(activity,summary)+monthly,withholding
+   ?`<a href="${esc(withholding.source_url)}" target="_blank" rel="noopener noreferrer">간이세액표 근거</a>`:'',withholding
+   ?`2026년 3월 기준 간이세액표 · 공제대상가족 ${withholding.family_count}명(본인 포함) · 원천징수 100%. 별도지급은 당월 급여에 합산한 세액의 증가분입니다. 자녀별 추가 차감은 적용하지 않습니다.`:'')
+
   +panel('공제·세율 기준',taxRuleGroups(rules,summary),database_url
    ?`<a href="${esc(database_url)}" target="_blank" rel="noopener noreferrer">Google Sheets에서 기준 관리</a>`:'','선택한 귀속연도의 Google Sheets 기준으로 계산합니다. 굵은 행은 이번 계산에 적용한 기준입니다. 카드 추가공제는 전통시장·대중교통과 총급여 요건을 충족한 문화체육 사용액을 반영합니다. 자녀에 따른 일반한도 가산은 반영하지 않습니다.');
 }

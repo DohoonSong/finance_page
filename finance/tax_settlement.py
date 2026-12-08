@@ -145,12 +145,16 @@ def calculate(payroll, activity, rules, inputs):
     donation = rule_for('donation_credit')
     insurance = rule_for('insurance_credit')
     medical = rule_for('medical_credit')
-    credits = (work_credit + min(entered('연금계좌 납입액'), decimal(pension['limit_krw'])) * decimal(pension['rate'])
-               + entered('교육비') * rate('education_credit')
-               + min(entered('기부금'), earned * decimal(donation['base_krw'])) * decimal(donation['rate'])
-               + min(entered('보험료'), decimal(insurance['limit_krw'])) * decimal(insurance['rate'])
-               + max(0, entered('의료비') - gross * decimal(medical['base_krw'])) * decimal(medical['rate'])
-               + entered('월세액') * rate('rent_credit'))
+    credit_breakdown = {
+        'earned_income': work_credit,
+        'pension_account': min(entered('연금계좌 납입액'), decimal(pension['limit_krw'])) * decimal(pension['rate']),
+        'education': entered('교육비') * rate('education_credit'),
+        'donation': min(entered('기부금'), earned * decimal(donation['base_krw'])) * decimal(donation['rate']),
+        'insurance': min(entered('보험료'), decimal(insurance['limit_krw'])) * decimal(insurance['rate']),
+        'medical': max(0, entered('의료비') - gross * decimal(medical['base_krw'])) * decimal(medical['rate']),
+        'rent': entered('월세액') * rate('rent_credit'),
+    }
+    credits = sum(credit_breakdown.values())
     reduction = entered('세액감면')
     due = max(0, whole(calculated - reduction - credits))
     local_due = whole(due * rate('local_income_tax'))
@@ -168,7 +172,9 @@ def calculate(payroll, activity, rules, inputs):
                 card_general=whole(card['general']), card_additional=whole(card['additional']),
                 card_breakdown={key: whole(card[key]) for key in (
                     'credit_card', 'debit_card', 'cash_receipt', 'ordinary_subtotal', 'general_limit', 'special_in_general')},
-                calculated_tax=calculated, tax_reduction=whole(reduction), credits=whole(credits), decided_tax=due, local_tax=local_due,
+                calculated_tax=calculated, tax_reduction=whole(reduction), credits=whole(credits),
+                credit_breakdown={key: whole(value) for key, value in credit_breakdown.items()},
+                decided_tax=due, local_tax=local_due,
                 prepaid_tax=whole(paid + local_paid), special_paid=whole(special_paid), refund=refund)
 
 

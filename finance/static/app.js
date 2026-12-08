@@ -813,17 +813,21 @@ function taxCardEstimate(summary) {
 function taxEstimateLabel(key,label,summary) {
  if (key==='card_deduction' && summary.card_breakdown) return taxCardEstimate(summary);
  const insurance=summary.insurance_breakdown || {};
+ const credits=summary.credit_breakdown || {};
  const breakdowns={
   social_deduction:[['국민연금',insurance.national_pension],['건강보험 (건보정산 포함)',insurance.health_insurance],
    ['장기요양보험 (요양정산 포함)',insurance.long_term_care],['고용보험',insurance.employment_insurance]],
   lease_deduction:[['전세이자',summary.lease_interest],['전세중도상환',summary.lease_prepayment],
    ['합산 원리금',summary.lease_interest+summary.lease_prepayment]],
   card_deduction:[['일반공제',summary.card_general],['추가공제',summary.card_additional]],
+  credits:[['근로소득세액공제',credits.earned_income],['연금계좌',credits.pension_account],['교육비',credits.education],
+   ['기부금',credits.donation],['보험료',credits.insurance],['의료비',credits.medical],['월세액',credits.rent]],
  };
  const rows=breakdowns[key];
  if (!rows) return key==='personal_deduction'?`${label} · ${summary.personal_count}인`:label;
  return `<details><summary>${label}</summary><dl class="tax-amount-details">
-  ${rows.map(([name,amount])=>`<div><dt>${name}</dt><dd>${money(amount)}</dd></div>`).join('')}</dl></details>`;
+  ${rows.map(([name,amount])=>`<div><dt>${name}</dt><dd>${amount==null?'—':money(amount)}</dd></div>`).join('')}</dl>
+  ${key==='credits'?'<p class="caption">합계는 원 미만 절사 전 금액으로 계산합니다.</p>':''}</details>`;
 }
 function taxPage(data, selectedMonth) {
  const {year,payroll,activity,rules,summary,annual_inputs_available,database_url,method_url}=data;

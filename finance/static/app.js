@@ -1043,6 +1043,12 @@ function clevBackupStatus(backup, unavailable=false) {
  return `<strong>마지막 백업 날짜</strong> ${esc(backup.backup_date || '확인 불가')}<br>
   <strong>가져온 시각</strong> ${esc(importedLabel)} (한국 시간)<br>${esc(backup.filename)}`;
 }
+function deploymentCommitTime(value) {
+ const date=new Date(value || '');
+ return Number.isFinite(date.getTime())?new Intl.DateTimeFormat('ko-KR',{
+  timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',
+ }).format(date)+' (한국 시간)':'확인 불가';
+}
 async function render(focusFilter=null) {
  const sequence=++loadSequence;
  $('#loading').hidden=false;
@@ -1149,18 +1155,27 @@ async function render(focusFilter=null) {
    taxView=data;
    html=taxPage(data,month);
   } else if(page==='settings') {
-   const s=await api('/settings?include_backup=1');
+   const s=await api('/settings?include_backup=1&include_deployment=1');
    settings=s;
    html=panel('데이터와 표시 설정',table(s.items,['key','value','description']),`<button data-action="display-name" ${writable?'':'disabled'}>표시 이름</button><a href="/api/v1/backup">JSON 백업 내려받기 ↗</a>`);
    html+=panel('ClevMoney 백업',
     `<p class="section-note">${actualsEnabled?'Drive에서 가장 최근에 수정된 백업의 실제 수입·지출을 가져옵니다.':'서버에 Drive 폴더를 설정하면 사용할 수 있습니다.'}</p>
     ${actualsEnabled?`<p id="clev-backup-status" class="section-note" aria-live="polite">${clevBackupStatus(s.clev_backup,s.clev_backup_unavailable)}</p>`:''}`,
     `<button data-action="import-backup" ${actualsEnabled && writable?'':'disabled'}>최신 백업 가져오기</button>`);
-   const running=s.running_commit?s.running_commit.slice(0,7):'확인 불가';
+   const latest=s.latest_deployment || {};
+   const commitRows=[
+    {label:'현재 실행 중인 커밋',commit:s.running_commit,committedAt:s.running_committed_at},
+    {label:latest.branch?`원격 최신 커밋 (${latest.branch})`:'원격 최신 커밋',commit:latest.commit,committedAt:latest.committed_at},
+   ];
    const deployHint=s.update_branch?`${s.update_branch} 브랜치의 최신 코드로 업데이트합니다.`
     :`서버 .env에서 ${s.update_missing?.join(', ') || '업데이트 설정'}을 확인하세요.`;
    html+=panel('서버 업데이트',
-    `<p class="section-note">실행 중인 커밋 <span id="running-commit">${esc(running)}</span> · ${esc(deployHint)}</p>`,
+    `<div class="table-wrap"><table>
+     <thead><tr><th scope="col">구분</th><th scope="col">커밋</th><th scope="col">커밋 일시</th></tr></thead>
+     <tbody>${commitRows.map(({label,commit,committedAt},index)=>`<tr><th scope="row">${esc(label)}</th>
+      <td ${index===0?'id="running-commit"':''}>${esc(commit?.slice(0,7) || '확인 불가')}</td>
+      <td ${index===0?'id="running-committed-at"':''}>${esc(deploymentCommitTime(committedAt))}</td></tr>`).join('')}</tbody>
+    </table></div><p class="section-note">${esc(deployHint)}</p>`,
     `<button data-action="deploy-update" ${s.update_branch?'':'disabled'}>업데이트 및 Reload</button>`);
    html+=panel('분류 기준과 보안','<p class="section-note">예산 흐름: 수입 / 소비 / 투자 배분 / 계좌 이체 / 원금 상환<br>자산 분류: 현금 / 예금 / 부동산 / 기타<br>기준 통화: KRW · 표시 시간대: Asia/Seoul<br>비밀번호 변경: 서버에서 password-hash 명령으로 새 해시를 생성하고 환경 설정을 변경하세요.<br>재무 자료는 외부로 전송되는 차트 라이브러리 없이 이 화면에서 표시합니다.</p>');
   }
@@ -1654,6 +1669,7 @@ workspace.addEventListener('click',async e=>{
    if (status.confirmed) {
     const short=status.commit.slice(0,7);
     if ($('#running-commit')) $('#running-commit').textContent=short;
+    if ($('#running-committed-at')) $('#running-committed-at').textContent=deploymentCommitTime(status.committed_at);
     message(`Reload 완료 · 실행 중인 커밋 ${short}. 새 화면은 브라우저를 새로고침하면 반영됩니다.`);
    } else {
     let reason='서버에서 업데이트 상태를 확인할 수 없습니다.';

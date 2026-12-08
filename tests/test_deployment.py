@@ -101,3 +101,42 @@ def test_fast_forward_checks_current_branch_and_clean_tree(monkeypatch):
 ])
 def test_project_origin_only_accepts_equivalent_github_urls(origin, allowed):
     assert deployment.is_project_origin(origin) is allowed
+
+
+def test_settings_reads_checked_out_branch_tip_separately_from_running_commit(app, client, monkeypatch):
+    running = {'commit': 'running', 'committed_at': '2026-12-07T09:00:00+09:00', 'started_at': 0}
+    app.extensions['deployment_runtime'] = running
+    git = Mock(side_effect=[
+        'feature/current', 'https://github.com/DohoonSong/finance_page.git', '',
+        'latest\t2026-12-08T00:11:22+00:00',
+    ])
+    monkeypatch.setattr(deployment, 'git', git)
+
+    assert 'latest_deployment' not in client.get('/api/v1/settings').json['data']
+    git.assert_not_called()
+    result = client.get('/api/v1/settings?include_deployment=1').json['data']
+    assert result['running_commit'] == 'running'
+    assert result['running_committed_at'] == running['committed_at']
+    assert result['latest_deployment'] == {
+        'branch': 'feature/current', 'commit': 'latest', 'committed_at': '2026-12-08T00:11:22+00:00',
+    }
+    assert git.call_args_list[2].args == (
+        'fetch', '--no-tags', '--no-write-fetch-head', '--no-auto-maintenance', '--refmap=', 'origin',
+        '+refs/heads/feature/current:refs/finance/deployment-preview/feature/current',
+    )
+    assert git.call_args_list[2].kwargs == {'timeout': 8}
+
+    git.side_effect = ['feature/current', 'https://github.com/DohoonSong/finance_page.git',
+                       CalledProcessError(1, 'git', stderr='private output')]
+    response = client.get('/api/v1/settings?include_deployment=1')
+    assert response.json['data']['latest_deployment'] == {'branch': 'feature/current'}
+    assert response.json['data']['running_commit'] == 'running'
+    assert b'private output' not in response.data
+
+
+def test_capture_runtime_reads_hash_and_commit_timestamp_together(monkeypatch):
+    git = Mock(return_value='abc1234\t2026-12-08T00:11:22+00:00')
+    monkeypatch.setattr(deployment, 'git', git)
+    runtime = deployment.capture_runtime()
+    assert (runtime['commit'], runtime['committed_at']) == ('abc1234', '2026-12-08T00:11:22+00:00')
+    git.assert_called_once_with('log', '-1', '--format=%H%x09%cI', 'HEAD')

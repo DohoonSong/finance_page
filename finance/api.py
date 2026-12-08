@@ -10,7 +10,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 from .actual_closing import SNAPSHOT_TYPE, actual_preview, save_actual_closing, saved_comparison
 from .actuals import download_latest, last_imported_backup, monthly_actuals, publish
 from .auth import login_required
-from .deployment import deployment_config
+from .deployment import deployment_config, latest_branch_commit
 from .expense_events import selected_events, set_event
 from .schema import AppError
 from .services import (CATEGORY_TABLES, CLOSING_ACCOUNT_DETAIL, CLOSING_LOAN_TOTAL, DIVIDEND_GROUPS, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, closing_balance_rows, copy_budget, create_dividend_batch, date_value, deposit_assets, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
@@ -288,7 +288,14 @@ def settings():
                     backup['clev_backup'] = last_imported_backup(backend.book)
                 except (AppError, APIError, GoogleAuthError, OSError, RequestException, SpreadsheetNotFound):
                     backup['clev_backup_unavailable'] = True
-        return ok({**backup, 'items': rows, 'version': settings_version(rows), 'writes_enabled': current_app.config['WRITES_ENABLED'], 'backend': current_app.config['DATA_BACKEND'], 'timezone': 'Asia/Seoul', 'base_currency': 'KRW', 'update_branch': deployment['branch'], 'update_missing': deployment['missing'], 'running_commit': current_app.extensions['deployment_runtime']['commit']})
+        runtime = current_app.extensions['deployment_runtime']
+        commits = {'running_commit': runtime['commit'], 'running_committed_at': runtime.get('committed_at', '')}
+        if request.args.get('include_deployment') == '1':
+            commits['latest_deployment'] = latest_branch_commit()
+        return ok({**backup, **commits, 'items': rows, 'version': settings_version(rows),
+                   'writes_enabled': current_app.config['WRITES_ENABLED'], 'backend': current_app.config['DATA_BACKEND'],
+                   'timezone': 'Asia/Seoul', 'base_currency': 'KRW', 'update_branch': deployment['branch'],
+                   'update_missing': deployment['missing']})
     value = body(('expected_version', 'display_name'))
     name = value.get('display_name')
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 100:

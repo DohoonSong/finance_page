@@ -35,12 +35,31 @@ def update_branch():
     return deployment_config()['branch']
 
 
+def commit_info(ref):
+    commit, committed_at = git('log', '-1', '--format=%H%x09%cI', ref).split('\t', 1)
+    return {'commit': commit, 'committed_at': committed_at}
+
+
 def capture_runtime():
     try:
-        commit = git('rev-parse', 'HEAD')
-    except (OSError, subprocess.SubprocessError):
-        commit = ''
-    return {'commit': commit, 'started_at': time.time()}
+        info = commit_info('HEAD')
+    except (OSError, subprocess.SubprocessError, ValueError):
+        info = {'commit': '', 'committed_at': ''}
+    return {**info, 'started_at': time.time()}
+
+
+def latest_branch_commit():
+    branch = ''
+    try:
+        branch = git('branch', '--show-current')
+        if not branch or not is_project_origin(git('remote', 'get-url', 'origin')):
+            return {'branch': branch}
+        preview_ref = 'refs/finance/deployment-preview/' + branch
+        git('fetch', '--no-tags', '--no-write-fetch-head', '--no-auto-maintenance', '--refmap=', 'origin',
+            f'+refs/heads/{branch}:{preview_ref}', timeout=8)
+        return {'branch': branch, **commit_info(preview_ref)}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return {'branch': branch}
 
 
 def deployment_state_path():
@@ -67,16 +86,17 @@ def status():
     target = attempt.get('commit')
     confirmed = bool(target and target == runtime['commit']
                      and runtime['started_at'] >= attempt.get('requested_at', float('inf')))
-    return jsonify(data={'commit': runtime['commit'], 'target': target, 'confirmed': confirmed})
+    return jsonify(data={'commit': runtime['commit'], 'committed_at': runtime.get('committed_at', ''),
+                         'target': target, 'confirmed': confirmed})
 
 
-def git(*args):
+def git(*args, timeout=45):
     env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0'}
     env.pop('PYTHONANYWHERE_API_TOKEN', None)
     return subprocess.run(
         ['git', '-c', 'core.hooksPath=/dev/null', *args],
         cwd=PROJECT, env=env, stdin=subprocess.DEVNULL, capture_output=True,
-        text=True, check=True, timeout=45,
+        text=True, check=True, timeout=timeout,
     ).stdout.rstrip('\n')
 
 

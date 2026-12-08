@@ -701,6 +701,69 @@ percentToggle?.addEventListener('change',()=>{
  if (page==='actuals' && actualView) workspace.innerHTML=actualPage(actualView);
  $('#message').hidden=true;
 });
+const taxLabels = {
+ payment_label:'지급 항목', base_salary:'기본급', overtime_pay:'연근수당', other_pay:'기타 지급',
+ gross_pay:'총급여', tax_free_meals:'비과세 식대', national_pension:'국민연금',
+ health_insurance:'건보료', long_term_care:'장기요양', health_adjustment:'건보정산',
+ care_adjustment:'요양정산', employment_insurance:'고용보험', income_tax:'소득세',
+ local_income_tax:'지방세', company_loan_deduction:'대출상환', total_deductions:'차감액',
+ net_pay:'차감지급총액', shinhan_credit:'신한신용', samsung_credit:'삼성신용', shinhan_welfare:'신한복지',
+ shinhan_debit:'신한체크', transit:'교통비', shinhan_points:'신한포인트', samsung_discount:'삼성할인',
+ transit_discount:'교통비할인', k_pass:'K패스', hyundai_department:'현대백화점',
+ lease_interest:'전세이자', lease_prepayment:'전세중도상환',
+};
+function taxTable(rows, fields) {
+ return `<div class="table-wrap"><table><thead><tr>${fields.map(key=>`<th scope="col">${taxLabels[key]}</th>`).join('')}</tr></thead>
+  <tbody>${rows.map(row=>`<tr>${fields.map(key=>`<td>${key==='payment_label'?esc(row[key]):row[key]==null?'—':money(row[key])}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+const taxRuleLabels={
+ earned_income_deduction:'근로소득공제', income_tax:'과세표준별 세율', personal_deduction:'기본공제',
+ housing_savings:'주택마련저축', lease_repayment:'임차원리금상환 및 합산 한도', local_income_tax:'지방소득세',
+ card_threshold:'카드 공제 기준', credit_card:'신용카드', debit_card:'체크카드', cash_receipt:'현금 사용',
+ traditional_transit:'전통시장·교통', card_cap:'카드 일반공제 한도', earned_credit_low:'근로소득세액공제',
+ earned_credit_high:'근로소득세액공제', earned_credit_cap:'근로소득세액공제 한도',
+ pension_credit:'연금계좌', education_credit:'교육비', donation_credit:'기부금',
+ insurance_credit:'보험료', medical_credit:'의료비', rent_credit:'월세액',
+};
+function taxRuleTable(rules) {
+ if (!rules.length) return '<p class="caption">이 귀속연도의 기준이 등록되지 않았습니다.</p>';
+ const won=value=>value==null || value===''?'—':money(value);
+ return `<div class="table-wrap"><table>
+  <thead><tr><th scope="col">항목</th><th scope="col">하한</th><th scope="col">상한</th><th scope="col">비율</th><th scope="col">기준액</th>
+  <th scope="col">한도</th><th scope="col">근거</th></tr></thead><tbody>
+  ${rules.map(rule=>`<tr><td>${esc(taxRuleLabels[rule.rule_key] || rule.rule_key)}</td>
+   <td>${won(rule.lower_krw)}</td><td>${won(rule.upper_krw)}</td><td>${rule.rate===''?'—':percentage(Number(rule.rate))}</td>
+   <td>${won(rule.base_krw)}</td><td>${won(rule.limit_krw)}</td><td title="${esc(rule.note)}">${/^https:\/\//i.test(rule.source_url)
+    ?`<a href="${esc(rule.source_url)}" target="_blank" rel="noopener noreferrer">근거 보기</a>`:'—'}</td></tr>`).join('')}
+  </tbody></table></div>`;
+}
+function taxPage(data, selectedMonth) {
+ const {year,payroll,activity,rules,summary,annual_inputs_available,database_url}=data;
+ const regularMonths=new Set(payroll.filter(row=>row.payment_type==='regular').map(row=>row.month));
+ const steps=[
+  ['gross_pay','총급여액'],['earned_deduction','근로소득공제'],['earned_income','근로소득액'],['personal_deduction','기본공제'],
+  ['social_deduction','사회보험료 공제'],['housing_deduction','주택 관련 소득공제'],['adjusted_income','차감소득금액'],
+  ['card_deduction','카드 등 소득공제'],['tax_base','과세표준'],['calculated_tax','산출세액'],['credits','세액공제 합계'],
+  ['decided_tax','결정세액'],['local_tax','결정지방세'],['prepaid_tax','기납부세액'],['refund','예상 환급액'],
+ ];
+ const estimate=summary?table(steps.map(([key,item])=>({item,amount:summary[key]})),['item','amount'])
+  :'<p class="caption">이 귀속연도의 급여와 세율 기준이 모두 있어야 계산할 수 있습니다.</p>';
+ const months=Array.from({length:12},(_,index)=>year+'-'+String(index+1).padStart(2,'0'));
+ const activityFields=Object.keys(taxLabels).slice(Object.keys(taxLabels).indexOf('shinhan_credit'));
+ const payrollFields=Object.keys(taxLabels).filter(key=>!activityFields.includes(key));
+ const monthly=months.map((month,index)=>{
+  const payments=payroll.filter(row=>row.month===month).sort((a,b)=>Number(b.payment_type==='regular')-Number(a.payment_type==='regular'));
+  const reference=activity.filter(row=>row.month===month);
+  return `<details class="tax-month actual-table" ${month===selectedMonth?'open':''}><summary>${index+1}월 · ${regularMonths.has(month)?'입력 완료':'정기급여 미입력'}</summary>
+   ${payments.length?taxTable(payments,payrollFields):'<p class="caption">급여 기록이 없습니다.</p>'}
+   ${reference.length?`<h3>월별 참고 항목</h3>${taxTable(reference,activityFields)}`:''}</details>`;
+ }).join('');
+ return panel(year+'년 연말정산 예상',estimate,'',
+  `정기급여 ${regularMonths.size}/12개월 입력 · ${annual_inputs_available?'연간 입력 반영':'연간 추가 공제 입력 없음'} · 양수는 환급, 음수는 추가 납부입니다. 지출 공제의 자격은 별도로 확인해야 합니다.`)
+  +panel('월별 급여명세',monthly)
+  +panel('공제·세율 기준',taxRuleTable(rules),database_url
+   ?`<a href="${esc(database_url)}" target="_blank" rel="noopener noreferrer">Google Sheets에서 기준 관리</a>`:'','선택한 귀속연도의 Google Sheets 기준으로 계산합니다. 일부 세액공제와 카드 공제는 원본의 추정 방식을 사용합니다.');
+}
 async function render(focusFilter=null) {
  const sequence=++loadSequence;
  $('#loading').hidden=false;
@@ -801,6 +864,8 @@ async function render(focusFilter=null) {
     'KRW 기준. 전세 예산을 반영해 마감한 달은 전세상환금을 대출 잔액에 반영합니다.')
     +panel('계좌별 월마감 비교',closingAccountTables(monthly),'','각 월의 최신 마감 기준입니다. 대출은 등록된 대출 항목별로 표시합니다.')
     +panel('리비전 이력',table(rows,['month','revision','status','assets_total','closing_loans','budget_balance','closed_at']));
+  } else if(page==='tax') {
+   html=taxPage(await api('/tax-settlement?year='+encodeURIComponent(year)),month);
   } else if(page==='settings') {
    const s=await api('/settings');
    settings=s;

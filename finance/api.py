@@ -15,6 +15,7 @@ from .expense_events import selected_events, set_event
 from .schema import AppError
 from .services import (CATEGORY_TABLES, CLOSING_ACCOUNT_DETAIL, CLOSING_LOAN_TOTAL, DIVIDEND_GROUPS, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, closing_balance_rows, copy_budget, create_dividend_batch, date_value, deposit_assets, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
 from .store import GoogleSheets, operation
+from .tax_settlement import load_tax_year
 
 bp = Blueprint('api', __name__, url_prefix='/api/v1')
 RESOURCES = {'accounts': 'accounts', 'asset-items': 'asset_items', 'budgets': 'budget_items', 'recurring-items': 'recurring_items', 'asset-snapshots': 'asset_snapshots', 'liabilities': 'liabilities', 'liability-snapshots': 'liability_snapshots', 'holdings': 'holdings', 'dividends': 'dividends', 'realized-gains': 'realized_gains'}
@@ -103,6 +104,18 @@ def dividend_amount_batch():
 def dividend_batch():
     value = body(('payment_date', 'items'))
     return ok(create_dividend_batch(repository(), g.request_id, value.get('payment_date'), value.get('items')), 201)
+
+
+@bp.get('/tax-settlement')
+def tax_settlement():
+    year = selected_year()
+    backend = repository().backend
+    if not isinstance(backend, GoogleSheets):
+        return ok({'year': year, 'payroll': [], 'activity': [], 'rules': [], 'summary': None})
+    data = load_tax_year(backend.book, year)
+    if re.fullmatch(r'[A-Za-z0-9_-]+', backend.spreadsheet_id):
+        data['database_url'] = f'https://docs.google.com/spreadsheets/d/{backend.spreadsheet_id}/edit'
+    return ok(data)
 
 
 @bp.get('/dashboard')

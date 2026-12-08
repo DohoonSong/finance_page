@@ -756,10 +756,10 @@ function taxRuleGroups(rules,summary) {
   if (!children.has(label)) children.set(label,[]);
   children.get(label).push(rule);
  }
- const section=(label,entries)=>{
+ const section=(label,entries,basisLabel)=>{
   const rule=entries[0];
   const cases=rule.rule_key==='personal_deduction'?personalDeductionCases(Number(rule.base_krw),summary?.personal_count):'';
-  const basis=taxRuleBasis[rule.rule_key];
+  const basis=basisLabel ?? taxRuleBasis[rule.rule_key];
   return `<details class="actual-table tax-rule"><summary>${esc(label)}${basis?` <small>· ${esc(basis)}</small>`:''}</summary>
    ${taxRuleTable(entries)}${cases}</details>`;
  };
@@ -773,8 +773,18 @@ function taxRuleGroups(rules,summary) {
   }
   if (key!==keys[0]) continue;
   const heading=keys===general?'카드 일반공제 한도 · 총급여 구간':'카드 추가공제 · 일반한도 초과분';
-  const body=keys.map(key=>children.get(taxRuleLabels[key])).filter(Boolean)
-   .map(items=>section(taxRuleLabels[items[0].rule_key],items)).join('');
+  const body=keys.map(key=>{
+   const label=taxRuleLabels[key];
+   const items=children.get(label);
+   if (!items) return '';
+   const rate=items[0].rate;
+   const rateLabel=keys===extra && items.length===1 && rate!=null && rate!==''
+    ?` (${percentage(Number(rate))})`:'';
+   if (key==='traditional_transit') {
+    return ['전통시장','대중교통'].map(name=>section(name+rateLabel,items,`적격 ${name} 사용액`)).join('');
+   }
+   return section(label+rateLabel,items);
+  }).join('');
   groups.push(`<details class="actual-table tax-rule"><summary>${heading}</summary><div class="tax-rule-children">${body}</div></details>`);
  }
  return groups.join('');

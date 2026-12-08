@@ -712,6 +712,8 @@ const taxLabels = {
  transit_discount:'교통비할인', k_pass:'K패스', hyundai_department:'현대백화점',
  lease_interest:'전세이자', lease_prepayment:'전세중도상환',
  cash_receipts:'현금영수증', traditional_market:'전통시장', culture_spending:'문화체육',
+ credit_market:'신용카드 전통시장', credit_transit:'신용카드 대중교통', credit_culture:'신용카드 문화체육',
+ debit_market:'체크카드 전통시장', debit_transit:'체크카드 대중교통', debit_culture:'체크카드 문화체육',
 };
 function taxTable(rows, fields) {
  return `<div class="table-wrap"><table><thead><tr>${fields.map(key=>`<th scope="col">${taxLabels[key]}</th>`).join('')}</tr></thead>
@@ -808,12 +810,18 @@ function taxRuleTable(rules) {
   </tbody></table></div>`;
 }
 const taxActivityFields=Object.keys(taxLabels).slice(Object.keys(taxLabels).indexOf('shinhan_credit'));
+const taxCardSpecialFields=[
+ ['신용카드 추가공제 사용액',['credit_market','credit_transit','credit_culture']],
+ ['체크카드 추가공제 사용액',['debit_market','debit_transit','debit_culture']],
+];
 const taxPayrollFields=Object.keys(taxLabels).filter(key=>!taxActivityFields.includes(key));
 const taxPayrollInputs=taxPayrollFields.filter(key=>!['payment_label','gross_pay','total_deductions','net_pay'].includes(key));
 const primaryTaxSteps=new Set(['gross_pay','earned_income','adjusted_income','tax_base','calculated_tax','credits','decided_tax','refund']);
 function taxCardEstimate(summary) {
  const card=summary.card_breakdown;
  const general=[
+  ['특례 사용액 차감 후 신용카드 사용액',card.credit_usage],
+  ['특례 사용액 차감 후 체크카드 사용액',card.debit_usage],
   ['신용카드 공제액',card.credit_card],['체크카드 공제액',card.debit_card],
   ['현금영수증 공제액',card.cash_receipt],['위 세 항목 소계',card.ordinary_subtotal],
   ['일반 한도 안에서 반영된 전통시장·대중교통·문화체육 공제액',card.special_in_general],
@@ -932,11 +940,19 @@ function openTaxMonth(month,extra=false,extraRow=0) {
  $('#editor-error').textContent='';
  $('#editor-fields').innerHTML=rows.map(({row,kind,fields,title},index)=>`<fieldset class="amount-batch-row tax-edit-row" data-tax-row="${index}">
   <legend>${esc(title)}</legend>
-  ${kind==='activity'?'<p class="caption">교통비에는 공제 대상 대중교통을 입력하세요. 전통시장·대중교통·문화체육으로 분류한 금액은 카드·현금영수증 사용액과 중복 입력하지 마세요. 월별 현금영수증 또는 전통시장 금액이 있으면 해당 항목의 연간 입력 대신 월별 합계를 적용합니다.</p>':''}
+  ${kind==='activity'?'<p class="caption">카드 사용액에는 추가공제 사용분을 포함한 금액을 입력하세요. 아래 카드별 추가공제 입력액은 해당 카드의 일반 사용액에서 자동으로 빠집니다. 같은 금액을 기존 교통비·전통시장·문화체육에도 입력하지 마세요. 월별 현금영수증 또는 기존 전통시장 금액이 있으면 해당 항목의 연간 입력 대신 월별 합계를 적용합니다.</p>':''}
   ${addingExtra?'<label>별도지급 항목명<input name="payment_label" type="text" maxlength="100" required></label>':''}
-  ${fields.map(key=>`<label>${taxLabels[key]}<input name="${key}" type="number" step="1" min="-9000000000000"
-   max="9000000000000" value="${esc(row[key] ?? '')}"></label>`).join('')}</fieldset>`).join('');
+  ${taxMonthFields(row,fields,kind)}</fieldset>`).join('');
  $('#editor').showModal();
+}
+function taxMonthFields(row,fields,kind) {
+ const input=(key,label=taxLabels[key])=>`<label>${label}<input name="${key}" type="number" step="1" min="-9000000000000"
+  max="9000000000000" value="${esc(row[key] ?? '')}"></label>`;
+ if (kind!=='activity') return fields.map(key=>input(key)).join('');
+ const specialKeys=taxCardSpecialFields.flatMap(([,keys])=>keys);
+ return fields.filter(key=>!specialKeys.includes(key)).map(key=>input(key)).join('')
+  +taxCardSpecialFields.map(([label,keys])=>`<fieldset class="amount-batch-row tax-edit-row"><legend>${label}</legend>
+   ${keys.map((key,index)=>input(key,['전통시장','대중교통','문화체육'][index])).join('')}</fieldset>`).join('');
 }
 async function saveTaxMonth(form) {
  const {month,rows,extra,addingExtra}=editor;

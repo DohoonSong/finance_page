@@ -95,6 +95,7 @@ def test_rule_highlights_use_each_calculation_basis_and_switch_at_band_boundary(
                    'medical_credit', 'education_credit', 'rent_credit', 'local_income_tax')
     rules = [[2026, key, 0, '', 0, 0, 0] for key in single_keys]
     rules.extend([
+        [2026, 'culture_spending', 0, 105, '0.30', 0, 0],
         [2026, 'housing_savings', 0, 80, 0, 0, 0],
         [2026, 'earned_income_deduction', 0, 100, 0, 20, 100],
         [2026, 'earned_income_deduction', 100, '', 0, 20, 100],
@@ -107,8 +108,11 @@ def test_rule_highlights_use_each_calculation_basis_and_switch_at_band_boundary(
         rules.extend([[2026, key, 0, 100, 0, 0, 0], [2026, key, 100, '', 0, 0, 0]])
     book = Mock()
     payroll = [2026, '2026-11', 'regular', '정기급여', 100]
+    activity = dict.fromkeys(MONTH_FIELDS, '')
+    activity.update(tax_year=2026, month='2026-11', shinhan_credit=100, shinhan_debit=80,
+                    credit_market=15, credit_culture=10, debit_transit=20, debit_culture=5)
     book.values_batch_get.return_value = {'valueRanges': [
-        {'values': [PAYROLL_FIELDS, payroll]}, {'values': [MONTH_FIELDS]},
+        {'values': [PAYROLL_FIELDS, payroll]}, {'values': [MONTH_FIELDS, list(activity.values())]},
         {'values': [['item', 'value']]}, {'values': [RULE_FIELDS, *rules]},
     ]}
 
@@ -116,7 +120,11 @@ def test_rule_highlights_use_each_calculation_basis_and_switch_at_band_boundary(
         return {(row['rule_key'], row['lower_krw']) for row in load_tax_year(book, '2026')['rules'] if row['applied']}
 
     assert {('card_cap', 0), ('income_tax', 0), ('earned_credit_low', 0)} <= applied()
+    breakdown = load_tax_year(book, '2026')['summary']['card_breakdown']
+    assert (breakdown['credit_usage'], breakdown['debit_usage'], breakdown['culture_spending']) == (75, 55, 4)
     payroll[4] = 110
+    breakdown = load_tax_year(book, '2026')['summary']['card_breakdown']
+    assert (breakdown['credit_usage'], breakdown['debit_usage'], breakdown['culture_spending']) == (85, 60, 0)
     selected = applied()
     assert {('card_cap', 100), ('income_tax', 0), ('earned_credit_high', 80)} <= selected
     assert not {('card_cap', 0), ('income_tax', 90), ('earned_credit_low', 0), ('housing_savings', 0)} & selected
@@ -160,13 +168,21 @@ def test_monthly_card_fields_extend_existing_sheet_without_overwriting_retired_t
                                     'values': {'cash_receipts': 100, 'traditional_market': 200, 'culture_spending': 300}}])
 
     grow, header, *updates = book.batch_update.call_args.args[0]['requests']
-    assert grow == {'appendDimension': {'sheetId': 2, 'dimension': 'COLUMNS', 'length': 3}}
+    assert grow == {'appendDimension': {'sheetId': 2, 'dimension': 'COLUMNS', 'length': 9}}
     assert header['updateCells']['start'] == {'sheetId': 2, 'rowIndex': 0, 'columnIndex': 16}
     assert [record['updateCells']['start']['columnIndex'] for record in updates] == [16, 17, 18]
-    activity[:] = [[*legacy_header, *MONTH_FIELDS[16:]], [*legacy_row, 100, 200, 300]]
+    activity[:] = [[*legacy_header, *MONTH_FIELDS[16:19]], [*legacy_row, 100, 200, 300]]
     loaded = load_tax_year(book, '2026')['activity'][0]
     assert (loaded['cash_receipts'], loaded['traditional_market'], loaded['culture_spending']) == (100, 200, 300)
     assert loaded['transit'] == 800 and 'taxi' not in loaded
+    book.fetch_sheet_metadata.return_value['sheets'][0]['properties']['gridProperties']['columnCount'] = 19
+    edit_tax_month(book, '2026-11', [{'kind': 'activity', 'row': 2, 'version': loaded['edit_version'],
+                                    'values': {'credit_market': 500}}])
+    grow, header, updated = book.batch_update.call_args.args[0]['requests']
+    assert grow['appendDimension']['length'] == 6
+    assert header['updateCells']['start']['columnIndex'] == 19
+    assert updated['updateCells']['start']['columnIndex'] == 19
+    assert header['updateCells']['rows'][0]['values'][0]['userEnteredValue'] == {'stringValue': 'credit_market'}
 
 
 def test_culture_and_public_transit_join_eligible_additional_deduction():

@@ -13,13 +13,13 @@ PAYROLL_FIELDS = ('tax_year month payment_type payment_label base_salary overtim
                   'care_adjustment employment_insurance income_tax local_income_tax company_loan_deduction '
                   'total_deductions net_pay source_row note').split()
 MONTH_FIELDS = ('tax_year month shinhan_credit samsung_credit shinhan_welfare shinhan_debit transit shinhan_points '
-                'samsung_discount transit_discount k_pass hyundai_department lease_interest lease_prepayment source_row').split()
+                'samsung_discount transit_discount k_pass hyundai_department lease_interest lease_prepayment source_row taxi').split()
 RULE_FIELDS = 'tax_year rule_key lower_krw upper_krw rate base_krw limit_krw source_url note'.split()
-RANGES = ("'tax_payroll'!A:V", "'tax_monthly_items'!A:O", "'tax_annual'!A:C", "'tax_rules'!A:I")
+RANGES = ("'tax_payroll'!A:V", "'tax_monthly_items'", "'tax_annual'!A:C", "'tax_rules'!A:I")
 DEDUCTIONS = PAYROLL_FIELDS[9:18]
 EDITABLE = {
     'payroll': ('tax_payroll', PAYROLL_FIELDS, [*PAYROLL_FIELDS[4:7], PAYROLL_FIELDS[8], *DEDUCTIONS]),
-    'activity': ('tax_monthly_items', MONTH_FIELDS, MONTH_FIELDS[2:-1]),
+    'activity': ('tax_monthly_items', MONTH_FIELDS, [field for field in MONTH_FIELDS[2:] if field != 'source_row']),
 }
 NTS_TAX_FLOW = 'https://www.nts.go.kr/nts/cm/cntnts/cntntsView.do?mi=6444&cntntsId=7870'
 
@@ -223,7 +223,9 @@ def load_tax_year(book, year):
 
 def indexed_tax_rows(values, kind):
     fields = EDITABLE[kind][1]
-    if not values or values[0] != fields:
+    legacy_activity = (kind == 'activity' and values and values[0] == MONTH_FIELDS[:-1]
+                       and all(len(row) < len(MONTH_FIELDS) for row in values[1:]))
+    if not values or (values[0] != fields and not legacy_activity):
         raise AppError('연말정산 DB의 탭과 헤더를 확인하세요.', 503, 'tax_schema')
     return {index: dict(zip(fields, row + [''] * (len(fields) - len(row))))
             for index, row in enumerate(values[1:], 2) if row and row[0] != ''}
@@ -237,10 +239,11 @@ def edit_tax_month(book, month, changes, request_id=None):
     if not isinstance(changes, list) or not 1 <= len(changes) <= 50:
         raise AppError('수정할 급여 또는 참고 항목을 선택하세요.')
     source = dict(zip(EDITABLE, read_tax_ranges(book, RANGES[:2])))
-    metadata = book.fetch_sheet_metadata(params={'fields': 'sheets(properties(sheetId,title,gridProperties(rowCount)))'})
+    metadata = book.fetch_sheet_metadata(params={'fields': 'sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))'})
     tabs = {entry['properties']['title']: entry['properties'] for entry in metadata['sheets']}
     writes, extensions = [], {}
     seen = set()
+    taxi_header = []
     for change in changes:
         if not isinstance(change, dict):
             raise AppError('연말정산 입력을 확인하세요.')
@@ -295,6 +298,17 @@ def edit_tax_month(book, month, changes, request_id=None):
         sheet_id = sheet['sheetId']
         if index > sheet['gridProperties']['rowCount']:
             extensions[sheet_id] = index - sheet['gridProperties']['rowCount']
+        if kind == 'activity' and 'taxi' in values and source[kind][0] == MONTH_FIELDS[:-1] and not taxi_header:
+            grid_width = sheet['gridProperties']['columnCount']
+            if grid_width < len(MONTH_FIELDS):
+                taxi_header.append({'appendDimension': {
+                    'sheetId': sheet_id, 'dimension': 'COLUMNS', 'length': len(MONTH_FIELDS) - grid_width,
+                }})
+            taxi_header.append({'updateCells': {
+                'start': {'sheetId': sheet_id, 'rowIndex': 0, 'columnIndex': fields.index('taxi')},
+                'rows': [{'values': [{'userEnteredValue': {'stringValue': 'taxi'}}]}],
+                'fields': 'userEnteredValue',
+            }})
         for key, value in values.items():
             cell = ({'numberValue': value} if type(value) is int else
                     {'formulaValue' if key in ('gross_pay', 'total_deductions', 'net_pay') else 'stringValue': value})
@@ -306,4 +320,4 @@ def edit_tax_month(book, month, changes, request_id=None):
     if writes:
         grow = [{'appendDimension': {'sheetId': sheet_id, 'dimension': 'ROWS', 'length': count}}
                 for sheet_id, count in extensions.items()]
-        book.batch_update({'requests': [*grow, *writes]})
+        book.batch_update({'requests': [*grow, *taxi_header, *writes]})

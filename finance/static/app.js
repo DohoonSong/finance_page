@@ -708,7 +708,7 @@ const taxLabels = {
  care_adjustment:'요양정산', employment_insurance:'고용보험', income_tax:'소득세',
  local_income_tax:'지방세', company_loan_deduction:'대출상환', total_deductions:'차감액',
  net_pay:'차감지급총액', shinhan_credit:'신한신용', samsung_credit:'삼성신용', shinhan_welfare:'신한복지',
- shinhan_debit:'신한체크', transit:'교통비', shinhan_points:'신한포인트', samsung_discount:'삼성할인',
+ shinhan_debit:'신한체크', transit:'교통비', taxi:'택시', shinhan_points:'신한포인트', samsung_discount:'삼성할인',
  transit_discount:'교통비할인', k_pass:'K패스', hyundai_department:'현대백화점',
  lease_interest:'전세이자', lease_prepayment:'전세중도상환',
 };
@@ -843,12 +843,20 @@ function taxReferenceSummary(activity) {
    if (row[key]!=null) totals.set(key,(totals.get(key) ?? 0)+row[key]);
   }
  }
+ const groups=[
+  ['카드합계',['shinhan_credit','samsung_credit','shinhan_welfare','hyundai_department']],
+  ['체크합계',['shinhan_debit']],
+  ['교통합계',['transit','taxi']],
+  ['임차합계',['lease_interest','lease_prepayment']],
+ ];
+ const summaryTable=(heading,rows)=>`<div class="table-wrap"><table>
+  <thead><tr><th scope="col">${heading}</th><th scope="col">연간 합계</th></tr></thead>
+  <tbody>${rows.map(([label,keys])=>`<tr><th scope="row">${label}</th>
+   <td>${keys.some(key=>totals.has(key))?money(keys.reduce((sum,key)=>sum+(totals.get(key) ?? 0),0)):'—'}</td></tr>`).join('')}</tbody>
+ </table></div>`;
  return `<details class="tax-month actual-table"><summary>참고 요약 · 연간 합계</summary>
-  <div class="table-wrap"><table>
-   <thead><tr><th scope="col">참고 항목</th><th scope="col">연간 합계</th></tr></thead>
-   <tbody>${taxActivityFields.map(key=>`<tr><th scope="row">${taxLabels[key]}</th>
-    <td>${totals.has(key)?money(totals.get(key)):'—'}</td></tr>`).join('')}</tbody>
-  </table></div></details>`;
+  ${summaryTable('구분',groups)}
+  ${summaryTable('참고 항목',taxActivityFields.map(key=>[taxLabels[key],[key]]))}</details>`;
 }
 function taxPage(data, selectedMonth) {
  const {year,payroll,activity,rules,summary,annual_inputs_available,database_url,method_url}=data;

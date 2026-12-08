@@ -119,3 +119,34 @@ def test_rule_highlights_use_each_calculation_basis_and_switch_at_band_boundary(
     selected = applied()
     assert {('card_cap', 100), ('income_tax', 0), ('earned_credit_high', 80)} <= selected
     assert not {('card_cap', 0), ('income_tax', 90), ('earned_credit_low', 0), ('housing_savings', 0)} & selected
+
+
+def test_first_taxi_edit_extends_legacy_monthly_sheet_without_changing_existing_columns():
+    book = Mock()
+    legacy_fields = MONTH_FIELDS[:-1]
+    existing = dict.fromkeys(legacy_fields, '')
+    existing.update(tax_year=2026, month='2026-11', transit=1300, source_row='original:12')
+    activity_rows = [legacy_fields, list(existing.values())]
+    book.values_batch_get.return_value = {'valueRanges': [
+        {'values': [PAYROLL_FIELDS]}, {'values': activity_rows},
+        {'values': [['item', 'value']]}, {'values': [RULE_FIELDS]},
+    ]}
+    book.fetch_sheet_metadata.return_value = {'sheets': [
+        {'properties': {'sheetId': 2, 'title': 'tax_monthly_items',
+                        'gridProperties': {'rowCount': 500, 'columnCount': len(legacy_fields)}}},
+    ]}
+    loaded = load_tax_year(book, '2026')['activity'][0]
+    assert loaded['taxi'] is None and loaded['transit'] == 1300
+    edit_tax_month(book, '2026-11', [{
+        'kind': 'activity', 'row': 2, 'version': loaded['edit_version'], 'values': {'taxi': 5000},
+    }])
+    grow, header, value = book.batch_update.call_args.args[0]['requests']
+    assert grow == {'appendDimension': {'sheetId': 2, 'dimension': 'COLUMNS', 'length': 1}}
+    assert header['updateCells']['start'] == {'sheetId': 2, 'rowIndex': 0, 'columnIndex': 15}
+    assert header['updateCells']['rows'][0]['values'][0]['userEnteredValue'] == {'stringValue': 'taxi'}
+    assert value['updateCells']['start'] == {'sheetId': 2, 'rowIndex': 1, 'columnIndex': 15}
+    assert value['updateCells']['rows'][0]['values'][0]['userEnteredValue'] == {'numberValue': 5000}
+
+    activity_rows[:] = [MONTH_FIELDS, [*existing.values(), 5000]]
+    loaded = load_tax_year(book, '2026')['activity'][0]
+    assert (loaded['taxi'], loaded['transit'], loaded['source_row']) == (5000, 1300, 'original:12')

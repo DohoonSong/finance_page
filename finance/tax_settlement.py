@@ -60,24 +60,29 @@ def card_deductions(gross, credit, debit, cash, special, rule_for):
     ordinary = sum(amounts[key] for key in ('credit_card', 'debit_card', 'cash_receipt'))
     return {'general': general, 'additional': additional, 'total': general + additional,
             'general_limit': general_limit, 'ordinary_subtotal': ordinary,
-            'special_in_general': max(0, general - ordinary), **amounts}
+            'special_in_general': max(Decimal(0), general - ordinary), **amounts}
 
 
-def calculate(payroll, activity, rules, inputs):
+def calculate(payroll, activity, rules, inputs, applied=None):
     by_key = defaultdict(list)
     for rule in rules:
         by_key[rule['rule_key']].append(rule)
 
-    def rule_for(key, amount=None):
+    def use_rule(rule, track):
+        if applied is not None and track:
+            applied.add(id(rule))
+        return rule
+
+    def rule_for(key, amount=None, *, track=True):
         candidates = by_key[key]
         if amount is None:
             if len(candidates) == 1:
-                return candidates[0]
+                return use_rule(candidates[0], track)
         else:
             for rule in sorted(candidates, key=lambda entry: decimal(entry['lower_krw'])):
                 if amount >= decimal(rule['lower_krw']) and (
                         rule['upper_krw'] in ('', None) or amount <= decimal(rule['upper_krw'])):
-                    return rule
+                    return use_rule(rule, track)
         raise AppError('귀속연도의 공제·세율 기준을 확인하세요.', 422, 'tax_rule_missing')
 
     def rate(key, amount=None):
@@ -114,10 +119,12 @@ def calculate(payroll, activity, rules, inputs):
         'employment_insurance': payroll_sum('employment_insurance'),
     }
     social = sum(insurance_paid.values())
-    housing = rule_for('housing_savings')
+    housing = rule_for('housing_savings', track=False)
+    housing_eligible = gross <= decimal(housing['upper_krw'])
+    use_rule(housing, housing_eligible)
     housing_paid = entered('주택마련저축 공제 기초 입력')
     housing_deduction = (min(housing_paid, decimal(housing['limit_krw'])) * decimal(housing['rate'])
-                         if gross <= decimal(housing['upper_krw']) else Decimal(0))
+                         if housing_eligible else Decimal(0))
     lease = rule_for('lease_repayment')
     lease_interest = activity_sum('lease_interest')
     lease_prepayment = activity_sum('lease_prepayment')
@@ -135,8 +142,8 @@ def calculate(payroll, activity, rules, inputs):
     tax_base = max(0, whole(adjusted - other_deductions + deduction_excess))
     calculated = whole(band('income_tax', tax_base))
 
-    low = rule_for('earned_credit_low')
-    work_credit = (calculated * decimal(low['rate']) if calculated <= decimal(low['upper_krw'])
+    low = rule_for('earned_credit_low', track=False)
+    work_credit = (calculated * rate('earned_credit_low') if calculated <= decimal(low['upper_krw'])
                    else band('earned_credit_high', calculated))
     cap = max(decimal(rule_for('earned_credit_cap', gross)['limit_krw']), band('earned_credit_cap', gross))
     work_credit = min(work_credit, cap)
@@ -207,7 +214,9 @@ def load_tax_year(book, year):
                 row[key] = whole(decimal(value)) if value not in (None, '') else None
     annual = {row[0]: row[1] for row in source[2][1:] if len(row) > 1}
     annual = annual if str(annual.get('귀속 연도')) == year else {}
-    summary = calculate(payroll, activity, rules, annual) if payroll and rules else None
+    applied = set()
+    summary = calculate(payroll, activity, rules, annual, applied) if payroll and rules else None
+    rules = [{**rule, 'applied': id(rule) in applied} for rule in rules]
     return {'year': year, 'payroll': payroll, 'activity': activity, 'rules': rules,
             'summary': summary, 'annual_inputs_available': bool(annual), 'method_url': NTS_TAX_FLOW}
 
@@ -224,7 +233,7 @@ def row_version(row, fields):
     return sha256(json.dumps([row.get(key, '') for key in fields], ensure_ascii=False).encode()).hexdigest()
 
 
-def edit_tax_month(book, month, changes):
+def edit_tax_month(book, month, changes, request_id=None):
     if not isinstance(changes, list) or not 1 <= len(changes) <= 50:
         raise AppError('수정할 급여 또는 참고 항목을 선택하세요.')
     source = dict(zip(EDITABLE, read_tax_ranges(book, RANGES[:2])))
@@ -240,6 +249,11 @@ def edit_tax_month(book, month, changes):
         if (not isinstance(kind, str) or kind not in EDITABLE or type(index) is not int or index < 0
                 or (kind, index) in seen or not isinstance(values, dict) or not values):
             raise AppError('연말정산 입력을 확인하세요.')
+        label = change.get('payment_label')
+        extra = 'payment_label' in change
+        if extra and (kind != 'payroll' or index != 0 or not request_id
+                      or not isinstance(label, str) or not 1 <= len(label.strip()) <= 100):
+            raise AppError('별도지급 항목명을 1~100자로 입력하세요.')
         seen.add((kind, index))
         tab, fields, editable = EDITABLE[kind]
         if set(values) - set(editable) or any(
@@ -258,14 +272,24 @@ def edit_tax_month(book, month, changes):
             if change.get('version') != row_version(current, fields):
                 raise AppError('다른 변경이 있습니다. 새로고침 후 다시 시도하세요.', 409, 'tax_conflict')
         else:
-            existing = any(row['month'] == month and (kind == 'activity' or row['payment_type'] == 'regular')
+            if extra:
+                fingerprint = sha256(json.dumps([month, label.strip(), values], sort_keys=True).encode()).hexdigest()
+                prefix = f'app:{request_id}:'
+                prior = next((str(row['source_row']) for row in rows.values()
+                              if str(row['source_row']).startswith(prefix)), None)
+                if prior == prefix + fingerprint:
+                    continue
+                if prior:
+                    raise AppError('이미 다른 별도지급 요청에 사용한 요청 ID입니다.', 409, 'tax_conflict')
+                values['source_row'] = prefix + fingerprint
+            existing = not extra and any(row['month'] == month and (kind == 'activity' or row['payment_type'] == 'regular')
                            for row in rows.values())
             if existing:
                 raise AppError('이미 해당 월 기록이 있습니다. 새로고침하세요.', 409, 'tax_conflict')
             index = len(source[kind]) + 1
             values.update(tax_year=int(month[:4]), month=month)
             if kind == 'payroll':
-                values.update(payment_type='regular', payment_label='정기급여',
+                values.update(payment_type='extra' if extra else 'regular', payment_label=label.strip() if extra else '정기급여',
                               gross_pay=f'=SUM(E{index}:G{index})', total_deductions=f'=SUM(J{index}:R{index})',
                               net_pay=f'=H{index}+I{index}-S{index}')
         sheet_id = sheet['sheetId']
@@ -273,7 +297,7 @@ def edit_tax_month(book, month, changes):
             extensions[sheet_id] = index - sheet['gridProperties']['rowCount']
         for key, value in values.items():
             cell = ({'numberValue': value} if type(value) is int else
-                    {'formulaValue' if value.startswith('=') else 'stringValue': value})
+                    {'formulaValue' if key in ('gross_pay', 'total_deductions', 'net_pay') else 'stringValue': value})
             writes.append({'updateCells': {
                 'start': {'sheetId': sheet_id, 'rowIndex': index - 1, 'columnIndex': fields.index(key)},
                 'rows': [{'values': [{'userEnteredValue': cell} if value != '' else {}]}],

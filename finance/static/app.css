@@ -285,3 +285,6 @@ input.expense-event-checkbox, .expense-event-toggle input {
 .tax-amount-details div { display: flex; gap: .7rem; justify-content: space-between; }
 .tax-amount-details dd { margin: 0; }
 .tax-estimate summary { cursor: pointer; }
+
+.tax-rule-applied { font-weight: 700; }
+.tax-rule-note { white-space: normal; min-width: 12rem; }

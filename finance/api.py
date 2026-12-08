@@ -127,7 +127,7 @@ def update_tax_settlement(month):
     changes = body(('changes',)).get('changes')
     try:
         with repo.locked():
-            edit_tax_month(repo.backend.book, month, changes)
+            edit_tax_month(repo.backend.book, month, changes, g.request_id)
     except (APIError, GoogleAuthError, OSError, RequestException, SpreadsheetNotFound) as exc:
         raise AppError('연말정산 저장을 확인하지 못했습니다. 시트 편집 권한과 연결을 확인하세요.', 503, 'tax_write') from exc
     return ok({'month': month})

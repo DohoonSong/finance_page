@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 from finance.schema import AppError
-from finance.tax_settlement import MONTH_FIELDS, PAYROLL_FIELDS, edit_tax_month, row_version
+from finance.tax_settlement import MONTH_FIELDS, PAYROLL_FIELDS, RULE_FIELDS, edit_tax_month, load_tax_year, row_version
 
 
 def test_month_edit_preserves_payroll_formulas_and_adds_missing_reference_row():
@@ -58,3 +58,64 @@ def test_card_additional_deduction_only_applies_after_general_limit():
         150_000, 600_000, 300_000, 1_050_000]
     assert mixed['general_limit'] == 2_500_000
     assert card_deductions(Decimal(60_000_000), 0, 0, 0, 12_000_000, rule_for)['total'] == 0
+
+
+def test_extra_payroll_is_created_separately_and_retry_does_not_duplicate_it():
+    book = Mock()
+    payroll_rows = [PAYROLL_FIELDS, [2026, '2026-11', 'regular', '정기급여', 100]]
+    book.values_batch_get.return_value = {'valueRanges': [
+        {'values': payroll_rows}, {'values': [MONTH_FIELDS]},
+    ]}
+    book.fetch_sheet_metadata.return_value = {'sheets': [
+        {'properties': {'sheetId': 1, 'title': 'tax_payroll', 'gridProperties': {'rowCount': 500}}},
+    ]}
+    change = {'kind': 'payroll', 'row': 0, 'payment_label': '=성과급', 'values': {'other_pay': 200}}
+    edit_tax_month(book, '2026-11', [change], 'request-1')
+    cells = {}
+    for request in book.batch_update.call_args.args[0]['requests']:
+        update = request['updateCells']
+        assert update['start']['rowIndex'] == 2
+        name = PAYROLL_FIELDS[update['start']['columnIndex']]
+        cells[name] = update['rows'][0]['values'][0]['userEnteredValue']
+    assert cells['payment_type'] == {'stringValue': 'extra'}
+    assert cells['payment_label'] == {'stringValue': '=성과급'}
+    assert cells['gross_pay'] == {'formulaValue': '=SUM(E3:G3)'}
+    payroll_rows.append([next(iter(cells[key].values())) if key in cells else '' for key in PAYROLL_FIELDS])
+
+    edit_tax_month(book, '2026-11', [change], 'request-1')
+    book.batch_update.assert_called_once()
+    with pytest.raises(AppError, match='요청 ID'):
+        edit_tax_month(book, '2026-11', [{**change, 'payment_label': '상여금'}], 'request-1')
+
+
+def test_rule_highlights_use_each_calculation_basis_and_switch_at_band_boundary():
+    single_keys = ('personal_deduction', 'lease_repayment', 'card_threshold', 'credit_card', 'debit_card',
+                   'cash_receipt', 'traditional_transit', 'donation_credit', 'insurance_credit',
+                   'medical_credit', 'education_credit', 'rent_credit', 'local_income_tax')
+    rules = [[2026, key, 0, '', 0, 0, 0] for key in single_keys]
+    rules.extend([
+        [2026, 'housing_savings', 0, 80, 0, 0, 0],
+        [2026, 'earned_income_deduction', 0, 100, 0, 20, 100],
+        [2026, 'earned_income_deduction', 100, '', 0, 20, 100],
+        [2026, 'income_tax', 0, 90, 1, 0, 0],
+        [2026, 'income_tax', 90, '', 1, 90, 0],
+        [2026, 'earned_credit_low', 0, 80, 0, 0, 0],
+        [2026, 'earned_credit_high', 80, '', 0, 0, 0],
+    ])
+    for key in ('card_cap', 'card_additional_cap', 'earned_credit_cap', 'pension_credit'):
+        rules.extend([[2026, key, 0, 100, 0, 0, 0], [2026, key, 100, '', 0, 0, 0]])
+    book = Mock()
+    payroll = [2026, '2026-11', 'regular', '정기급여', 100]
+    book.values_batch_get.return_value = {'valueRanges': [
+        {'values': [PAYROLL_FIELDS, payroll]}, {'values': [MONTH_FIELDS]},
+        {'values': [['item', 'value']]}, {'values': [RULE_FIELDS, *rules]},
+    ]}
+
+    def applied():
+        return {(row['rule_key'], row['lower_krw']) for row in load_tax_year(book, '2026')['rules'] if row['applied']}
+
+    assert {('card_cap', 0), ('income_tax', 0), ('earned_credit_low', 0)} <= applied()
+    payroll[4] = 110
+    selected = applied()
+    assert {('card_cap', 100), ('income_tax', 0), ('earned_credit_high', 80)} <= selected
+    assert not {('card_cap', 0), ('income_tax', 90), ('earned_credit_low', 0), ('housing_savings', 0)} & selected

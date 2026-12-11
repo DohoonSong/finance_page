@@ -743,3 +743,33 @@ def test_weekly_boss_catalog_and_limits_are_enforced_per_character_and_difficult
     assert fresh['server_counts'] == {}
     assert all(not row['cleared'] for row in fresh['characters'])
     assert fresh['characters'][-1]['plan'] == [*first_twelve[1:], 'gloom-normal']
+
+
+def test_maple_boss_batch_saves_multiple_characters_once_or_rejects_all(client, send, backend, monkeypatch):
+    from unittest.mock import Mock
+
+    week = '2026-12-10'
+    monkeypatch.setattr('finance.api.current_week', lambda: week)
+    monkeypatch.setattr('finance.maple_bosses.current_week', lambda: week)
+    apply = Mock(wraps=backend.apply)
+    monkeypatch.setattr(backend, 'apply', apply)
+    path = '/maple-bosses'
+    captain = {'character': 'captain', 'id': 'lotus-hard', 'cleared': True}
+    lete = {'character': 'lete', 'id': 'lotus-hard', 'cleared': True}
+    invalid = {'character': 'lara', 'id': 'lotus-hard', 'cleared': True}
+
+    response = send(path, {'week': week, 'changes': [captain, invalid]}, 'PATCH')
+    assert response.json['error']['code'] == 'maple_boss_not_planned'
+    apply.assert_not_called()
+    assert client.get('/api/v1' + path).json['data']['server_counts'] == {}
+
+    changes = [captain, lete]
+    assert send(path, {'week': week, 'changes': changes}, 'PATCH', rid='maple-batch-test').json['data']['changes'] == changes
+    apply.assert_called_once()
+    writes = apply.call_args.args[0]
+    assert len(writes) == 2 and writes[0]['row'] != writes[1]['row']
+    view = client.get('/api/v1' + path).json['data']
+    assert view['server_counts']['lotus-hard'] == 2
+
+    assert send(path, {'week': week, 'changes': changes}, 'PATCH', rid='maple-batch-test').status_code == 200
+    apply.assert_called_once()

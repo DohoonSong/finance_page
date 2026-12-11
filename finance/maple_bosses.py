@@ -118,35 +118,61 @@ def weekly_checklist(data, week):
     }
 
 
-def set_weekly_boss(repo, request_id, character, variant, week, cleared):
-    if (not isinstance(character, str) or character not in CHARACTERS or not isinstance(variant, str)
-            or variant not in BOSS_BY_VARIANT or not isinstance(week, str) or type(cleared) is not bool):
-        raise AppError('캐릭터, 보스 난이도와 완료 여부를 확인하세요.', 422)
+def set_weekly_boss_batch(repo, request_id, week, changes):
+    if not isinstance(week, str) or not isinstance(changes, list) or not 1 <= len(changes) <= len(CHARACTERS) * CHARACTER_LIMIT * 2:
+        raise AppError('주차와 변경할 보스 목록을 확인하세요.', 422)
+    seen = set()
+    for change in changes:
+        if not isinstance(change, dict) or set(change) != {'character', 'id', 'cleared'}:
+            raise AppError('캐릭터, 보스 난이도와 완료 여부를 확인하세요.', 422)
+        character, variant, cleared = change['character'], change['id'], change['cleared']
+        if (not isinstance(character, str) or character not in CHARACTERS or not isinstance(variant, str)
+                or variant not in BOSS_BY_VARIANT or type(cleared) is not bool or (character, variant) in seen):
+            raise AppError('캐릭터, 보스 난이도와 완료 여부를 확인하세요.', 422)
+        seen.add((character, variant))
 
     def plan(raw, data):
         if week != current_week():
             raise AppError('보스 체크 주차가 바뀌었습니다. 새로고침 후 다시 시도하세요.', 409)
-        roster = weekly_clears(data, week)
-        entries = roster[character]
-        result = {'character': character, 'id': variant, 'cleared': cleared}
-        if (variant in entries) == cleared:
-            return [], result
-        if cleared:
-            if any(BOSS_BY_VARIANT[existing] == BOSS_BY_VARIANT[variant] for existing in entries):
+        original = weekly_clears(data, week)
+        roster = {character: entries.copy() for character, entries in original.items()}
+        for change in changes:
+            entries = roster[change['character']]
+            if change['cleared']:
+                entries.add(change['id'])
+            else:
+                entries.discard(change['id'])
+        plans = character_plans(data)
+        counts = Counter(variant for entries in roster.values() for variant in entries)
+        rows = {row[0]: index for index, row in enumerate(raw['settings'][1:], 2) if row}
+        next_row = len(raw['settings']) + 1
+        writes = []
+        for character, entries in roster.items():
+            if entries == original[character]:
+                continue
+            if len({BOSS_BY_VARIANT[variant] for variant in entries}) != len(entries):
                 raise AppError('이 캐릭터는 같은 보스의 다른 난이도를 이미 완료했습니다.', 409, 'maple_boss_duplicate')
-            if len(entries) >= CHARACTER_LIMIT:
+            if len(entries) > CHARACTER_LIMIT:
                 raise AppError('이 캐릭터의 주간 보스 한도 12마리에 도달했습니다.', 409, 'maple_character_limit')
-            if variant not in character_plans(data)[character]:
-                raise AppError('이 보스를 캐릭터의 주간 목록에 먼저 저장하세요.', 409, 'maple_boss_not_planned')
-            if sum(variant in existing for existing in roster.values()) >= SERVER_LIMIT:
-                raise AppError('이 보스·난이도의 서버 보상 한도 6회에 도달했습니다.', 409, 'maple_server_limit')
-            entries.add(variant)
-        else:
-            entries.remove(variant)
-        key = f'{WEEK_PREFIX}{week}/{character}'
-        return [[setting_update(raw, key, json.dumps(sorted(entries), separators=(',', ':')))]], result
+            for variant in entries - original[character]:
+                if variant not in plans[character]:
+                    raise AppError('이 보스를 캐릭터의 주간 목록에 먼저 저장하세요.', 409, 'maple_boss_not_planned')
+                if counts[variant] > SERVER_LIMIT:
+                    raise AppError('이 보스·난이도의 서버 보상 한도 6회에 도달했습니다.', 409, 'maple_server_limit')
+            key = f'{WEEK_PREFIX}{week}/{character}'
+            index = rows.get(key)
+            if index is None:
+                index = next_row
+                next_row += 1
+            writes.append(setting_update(raw, key, json.dumps(sorted(entries), separators=(',', ':')), index))
+        return ([writes] if writes else []), {'week': week, 'changes': changes}
 
-    return repo.mutate(request_id, ['maple_weekly_boss', character, variant, week, cleared], plan)
+    return repo.mutate(request_id, ['maple_weekly_boss_batch', week, changes], plan)
+
+
+def set_weekly_boss(repo, request_id, character, variant, week, cleared):
+    change = {'character': character, 'id': variant, 'cleared': cleared}
+    return set_weekly_boss_batch(repo, request_id, week, [change])['changes'][0]
 
 
 def current_week():
@@ -169,9 +195,10 @@ def checklist(data, week):
                                     for boss_id, name in names.items()]}
 
 
-def setting_update(raw, key, value):
-    index = next((i for i, row in enumerate(raw['settings'][1:], 2) if row and row[0] == key),
-                 len(raw['settings']) + 1)
+def setting_update(raw, key, value, index=None):
+    if index is None:
+        index = next((i for i, row in enumerate(raw['settings'][1:], 2) if row and row[0] == key),
+                     len(raw['settings']) + 1)
     return operation('settings', index, {'key': key, 'value': value, 'value_type': 'string',
                                          'description': '메이플 보스 체크', 'updated_at': now()})
 

@@ -1119,7 +1119,7 @@ function mapleBossPanel(view) {
   aria-pressed="${row.id===character.id}">${esc(row.name)} <small>${row.cleared.filter(id=>row.plan.includes(id)).length}/${row.plan.length}</small></button>`).join('');
  const variants=new Map(view.bosses.flatMap(boss=>boss.variants.map(variant=>[variant.id,{...variant,name:boss.name}])));
  const completedBosses=new Set(character.cleared.map(id=>variants.get(id).name));
- const rows=[...planned,...character.cleared.filter(id=>!planned.has(id))].map(id=>{
+ const rows=[...variants.keys()].filter(id=>planned.has(id) || completed.has(id)).map(id=>{
   const {name,difficulty}=variants.get(id);
   const checked=completed.has(id);
   const count=view.server_counts[id] ?? 0;

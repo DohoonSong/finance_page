@@ -707,7 +707,7 @@ def test_weekly_boss_catalog_and_limits_are_enforced_per_character_and_difficult
         '캡틴', '레테', '라라', '불독', '신궁', '블래스터', '플레임위자드', '나이트로드', '엔젤릭버스터',
     ]
     assert [row['name'] for row in view['bosses']] == [
-        '자쿰', '매그너스', '파풀라투스', '블러디퀸', '피에르', '반반', '벨룸', '스우', '데미안',
+        '자쿰', '매그너스', '파풀라투스', '블러디퀸', '반반', '피에르', '벨룸', '스우', '데미안',
         '가디언엔젤슬라임', '루시드', '윌', '더스크', '진힐라', '듄켈', '세렌', '칼로스', '대적자',
     ]
     first_six = view['characters'][:6]

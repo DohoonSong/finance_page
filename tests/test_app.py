@@ -773,3 +773,35 @@ def test_maple_boss_batch_saves_multiple_characters_once_or_rejects_all(client, 
 
     assert send(path, {'week': week, 'changes': changes}, 'PATCH', rid='maple-batch-test').status_code == 200
     apply.assert_called_once()
+
+
+def test_maple_boss_weekly_limit_combines_monthly_count_and_rejects_entire_batch(client, send, backend, monkeypatch):
+    from unittest.mock import Mock
+
+    week = '2026-12-10'
+    monkeypatch.setattr('finance.api.current_week', lambda: week)
+    monkeypatch.setattr('finance.maple_bosses.current_week', lambda: week)
+    path = '/maple-bosses'
+    apply = Mock(wraps=backend.apply)
+    monkeypatch.setattr(backend, 'apply', apply)
+    changes = [{'character': character, 'id': 'lotus-hard', 'cleared': True} for character in ('captain', 'lete')]
+
+    rejected = send(path, {'week': week, 'changes': changes, 'monthly_count': 89}, 'PATCH')
+    assert rejected.status_code == 409
+    assert rejected.json['error']['code'] == 'maple_weekly_total_limit'
+    apply.assert_not_called()
+
+    accepted = send(path, {'week': week, 'changes': changes, 'monthly_count': 88}, 'PATCH')
+    assert accepted.status_code == 200 and accepted.json['data']['weekly_total'] == 90
+    apply.assert_called_once()
+    assert len(apply.call_args.args[0]) == 3
+
+    extra = {'character': 'captain', 'id': 'damien-hard', 'cleared': True}
+    assert send(path, {'week': week, 'changes': [extra]}, 'PATCH').json['error']['code'] == 'maple_weekly_total_limit'
+    apply.assert_called_once()
+
+    view = client.get('/api/v1' + path).json['data']
+    assert (view['weekly_total'], view['weekly_limit'], view['monthly_count']) == (90, 90, 88)
+    assert send(path, {'week': week, 'monthly_count': 87}, 'PATCH').json['data']['weekly_total'] == 89
+    week = '2026-12-17'
+    assert client.get('/api/v1' + path).json['data']['weekly_total'] == 0

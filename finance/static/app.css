@@ -317,6 +317,7 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
 }
 .maple-checklist > li + li { border-top: 1px solid var(--line); }
 .maple-save-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .75rem; }
+.maple-save-controls input { width: 5.5rem; }
 .maple-plan-heading { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
 .maple-plan-heading h3 { margin: 0; }
 .maple-plan-heading button { padding: .45rem .7rem; }

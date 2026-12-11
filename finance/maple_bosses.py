@@ -36,6 +36,7 @@ BOSSES = tuple(
 BOSS_BY_VARIANT = {variant['id']: index for index, boss in enumerate(BOSSES) for variant in boss['variants']}
 CHARACTER_LIMIT = 12
 SERVER_LIMIT = 6
+SERVER_WEEK_LIMIT = 90
 WEEK_PREFIX = MAPLE_BOSS_PREFIX + 'weekly/'
 
 
@@ -106,21 +107,38 @@ def weekly_clears(data, week):
     return result
 
 
+def monthly_boss_count(data, week):
+    key = f'{WEEK_PREFIX}{week}/monthly-count'
+    value = next((row['value'] for row in data['settings'] if row['key'] == key), '0')
+    try:
+        count = int(value)
+        if not 0 <= count <= SERVER_WEEK_LIMIT:
+            raise ValueError('invalid count')
+        return count
+    except (ValueError, TypeError) as exc:
+        raise AppError('월간 보스의 주간 집계값을 확인하세요.', 503) from exc
+
+
 def weekly_checklist(data, week):
     cleared = weekly_clears(data, week)
     plans = character_plans(data)
     counts = Counter(variant for variants in cleared.values() for variant in variants)
+    monthly = monthly_boss_count(data, week)
     return {
         **checklist(data, week), 'bosses': BOSSES,
         'characters': [{'id': character, 'name': name, 'plan': plans[character], 'cleared': sorted(cleared[character])}
                        for character, name in CHARACTERS.items()],
         'server_counts': counts, 'character_limit': CHARACTER_LIMIT, 'server_limit': SERVER_LIMIT,
+        'monthly_count': monthly, 'weekly_total': sum(counts.values()) + monthly, 'weekly_limit': SERVER_WEEK_LIMIT,
     }
 
 
-def set_weekly_boss_batch(repo, request_id, week, changes):
-    if not isinstance(week, str) or not isinstance(changes, list) or not 1 <= len(changes) <= len(CHARACTERS) * CHARACTER_LIMIT * 2:
+def set_weekly_boss_batch(repo, request_id, week, changes, monthly_count=None):
+    if (not isinstance(week, str) or not isinstance(changes, list)
+            or len(changes) > len(CHARACTERS) * CHARACTER_LIMIT * 2 or not changes and monthly_count is None):
         raise AppError('주차와 변경할 보스 목록을 확인하세요.', 422)
+    if monthly_count is not None and (type(monthly_count) is not int or not 0 <= monthly_count <= SERVER_WEEK_LIMIT):
+        raise AppError('이번 주에 잡은 월간 보스 수를 0~90 사이 정수로 입력하세요.', 422)
     seen = set()
     for change in changes:
         if not isinstance(change, dict) or set(change) != {'character', 'id', 'cleared'}:
@@ -144,6 +162,12 @@ def set_weekly_boss_batch(repo, request_id, week, changes):
                 entries.discard(change['id'])
         plans = character_plans(data)
         counts = Counter(variant for entries in roster.values() for variant in entries)
+        old_monthly = monthly_boss_count(data, week)
+        new_monthly = old_monthly if monthly_count is None else monthly_count
+        total = sum(counts.values()) + new_monthly
+        if total > SERVER_WEEK_LIMIT:
+            raise AppError(f'주간·월간 보스 합계가 {total}마리로 주당 서버 한도 {SERVER_WEEK_LIMIT}마리를 초과했습니다.',
+                           409, 'maple_weekly_total_limit')
         rows = {row[0]: index for index, row in enumerate(raw['settings'][1:], 2) if row}
         next_row = len(raw['settings']) + 1
         writes = []
@@ -165,9 +189,15 @@ def set_weekly_boss_batch(repo, request_id, week, changes):
                 index = next_row
                 next_row += 1
             writes.append(setting_update(raw, key, json.dumps(sorted(entries), separators=(',', ':')), index))
-        return ([writes] if writes else []), {'week': week, 'changes': changes}
+        if new_monthly != old_monthly:
+            key = f'{WEEK_PREFIX}{week}/monthly-count'
+            writes.append(setting_update(raw, key, str(new_monthly), rows.get(key, next_row)))
+        return ([writes] if writes else []), {'week': week, 'changes': changes, 'weekly_total': total}
 
-    return repo.mutate(request_id, ['maple_weekly_boss_batch', week, changes], plan)
+    signature = ['maple_weekly_boss_batch', week, changes]
+    if monthly_count is not None:
+        signature.append(monthly_count)
+    return repo.mutate(request_id, signature, plan)
 
 
 def set_weekly_boss(repo, request_id, character, variant, week, cleared):

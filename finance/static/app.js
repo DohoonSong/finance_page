@@ -1093,6 +1093,18 @@ let mapleCharacter='';
 let mapleSaving=false;
 let maplePlanEditing=false;
 const mapleDraft=new Map();
+let mapleMonthlyDraft=null;
+function maplePendingCount() { return mapleDraft.size+Number(mapleMonthlyDraft!==null); }
+function mapleMonthlyValue(view) {
+ const value=mapleMonthlyDraft===null?view.monthly_count:Number(mapleMonthlyDraft);
+ return mapleMonthlyDraft!=='' && Number.isInteger(value) && value>=0 && value<=view.weekly_limit?value:null;
+}
+function mapleTotalLabel(view) {
+ const monthly=mapleMonthlyValue(view);
+ const weekly=Object.values(view.server_counts).reduce((sum,count)=>sum+count,0);
+ return monthly===null?`주간 + 월간 —/${view.weekly_limit}마리`
+  :`주간 + 월간 ${weekly+monthly}/${view.weekly_limit}마리${weekly+monthly>view.weekly_limit?' · 한도 초과':''}`;
+}
 function mapleDraftView(view) {
  const characters=view.characters.map(row=>({...row,cleared:new Set(row.cleared)}));
  for (const change of mapleDraft.values()) {
@@ -1140,10 +1152,13 @@ function mapleBossPanel(view) {
     ${esc(variant.difficulty || '주간')}</option>`).join('')}</select></label>`).join('')}</div>
   <div class="dialog-actions"><button type="button" data-maple-plan="cancel">취소</button>
    <button type="submit" class="primary">목록 저장</button></div></form>`;
- const saveControls=writable && !maplePlanEditing?`<div class="maple-save-controls">
-  <button type="button" class="primary" data-maple-save ${!mapleDraft.size?'disabled':''}>저장</button>
-  ${mapleDraft.size?`<button type="button" data-maple-discard>변경 취소</button>
-   <span class="caption" role="status">저장 전 변경 ${mapleDraft.size}건</span>`:''}</div>`:'';
+ const saveControls=!maplePlanEditing?`<div class="maple-save-controls">
+  <strong id="maple-weekly-total">${mapleTotalLabel(view)}</strong>
+  ${writable?`<label>이번 주 월간 보스 수<input id="maple-monthly-count" type="number" min="0" max="${view.weekly_limit}"
+   step="1" value="${esc(mapleMonthlyDraft ?? view.monthly_count)}"></label>
+   <button type="button" class="primary" data-maple-save ${!maplePendingCount() || mapleMonthlyValue(view)===null?'disabled':''}>저장</button>
+   <button type="button" data-maple-discard ${maplePendingCount()?'':'hidden'}>변경 취소</button>
+   <span id="maple-pending-count" class="caption" role="status">${maplePendingCount()?`저장 전 변경 ${maplePendingCount()}건`:''}</span>`:''}</div>`:'';
  const content=`<div class="maple-characters" role="group" aria-label="캐릭터 선택">${controls}</div>
   ${saveControls}
   <div class="maple-plan-heading"><h3>${esc(character.name)} · ${character.plan.filter(id=>completed.has(id)).length}/${planned.size} 완료</h3>
@@ -1260,8 +1275,9 @@ async function render(focusFilter=null) {
   } else if(page==='maple-bosses') {
    const data=await api('/maple-bosses');
    if (sequence!==loadSequence) return;
-   if (mapleView && mapleView.week!==data.week && mapleDraft.size) {
+   if (mapleView && mapleView.week!==data.week && maplePendingCount()) {
     mapleDraft.clear();
+    mapleMonthlyDraft=null;
     message('주차가 바뀌어 이전 주의 미저장 체크를 초기화했습니다.');
    }
    mapleView=data;
@@ -1636,6 +1652,7 @@ workspace.addEventListener('click',async e=>{
  if ('mapleDiscard' in el.dataset) {
   if (!mapleSaving) {
    mapleDraft.clear();
+   mapleMonthlyDraft=null;
    refreshMapleBossPanel('[data-maple-character][aria-pressed="true"]');
   }
   return;
@@ -1950,12 +1967,17 @@ function stageMapleBoss(input) {
  refreshMapleBossPanel(`[data-maple-boss="${id}"]`);
 }
 async function saveMapleChecks(button) {
- if (mapleSaving || !mapleDraft.size || workspace.hasAttribute('aria-busy')) return;
+ if (mapleSaving || !maplePendingCount() || workspace.hasAttribute('aria-busy')) return;
+ const monthly=mapleMonthlyValue(mapleView);
+ if (monthly===null) return;
+ const payload={week:mapleView.week,changes:[...mapleDraft.values()]};
+ if (mapleMonthlyDraft!==null) payload.monthly_count=monthly;
  mapleSaving=true;
  button.disabled=true;
  try {
-  await api('/maple-bosses','PATCH',{week:mapleView.week,changes:[...mapleDraft.values()]});
+  await api('/maple-bosses','PATCH',payload);
   mapleDraft.clear();
+  mapleMonthlyDraft=null;
   await render();
   message('보스 완료 체크를 저장했습니다.');
  } catch (error) {
@@ -1965,6 +1987,16 @@ async function saveMapleChecks(button) {
   button.disabled=false;
  }
 }
+workspace.addEventListener('input',e=>{
+ if (e.target.id!=='maple-monthly-count') return;
+ const value=e.target.value;
+ mapleMonthlyDraft=value!=='' && Number(value)===mapleView.monthly_count?null:value;
+ const pending=maplePendingCount();
+ $('[data-maple-save]',workspace).disabled=mapleSaving || !pending || mapleMonthlyValue(mapleView)===null;
+ $('[data-maple-discard]',workspace).hidden=!pending;
+ $('#maple-weekly-total',workspace).textContent=mapleTotalLabel(mapleDraftView(mapleView));
+ $('#maple-pending-count',workspace).textContent=pending?`저장 전 변경 ${pending}건`:'';
+});
 workspace.addEventListener('change',e=>{
  const mapleForm=e.target.closest('#maple-plan-form');
  if (mapleForm) {

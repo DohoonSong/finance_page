@@ -24,7 +24,23 @@ CARD_SPECIAL_FIELDS = [f'{method}_{category}' for method in ('credit', 'debit')
 MONTH_FIELDS = [*LEGACY_MONTH_FIELDS, '', *MONTH_CARD_FIELDS, *CARD_SPECIAL_FIELDS]
 CARD_SOURCE = 'https://www.law.go.kr/법령/조세특례제한법/제126조의2'
 RULE_FIELDS = 'tax_year rule_key lower_krw upper_krw rate base_krw limit_krw source_url note'.split()
-RANGES = ("'tax_payroll'", "'tax_monthly_items'", "'tax_annual'!A:C", "'tax_rules'!A:I")
+ANNUAL_RANGE = "'tax_annual'!A:C"
+ANNUAL_INPUTS = {
+    'personal_count': ('기본공제 인원', '공제대상 인원(본인 포함)', 1),
+    'personal_extra': ('추가 인적공제', '해당 요건별 추가 인적공제액', 0),
+    'housing_deduction': ('주택마련저축 공제 기초 입력', '공제 대상 저축 납입액', 0),
+    'venture': ('벤처기업출자 공제', '확정된 벤처기업출자 소득공제액', 0),
+    'deduction_excess': ('소득공제 종합한도초과액', '확정된 종합한도 초과액', 0),
+    'tax_reduction': ('세액감면', '확정된 세액감면액', 0),
+    'special_paid': ('납부특례세액', '실제 납부특례세액', 0),
+    'pension_account': ('연금계좌 납입액', '공제 대상 연금계좌 납입액', 0),
+    'education': ('교육비', '공제 대상 교육비 지출액', 0),
+    'donation': ('기부금', '공제 대상 기부금 지출액', 0),
+    'insurance': ('보험료', '공제 대상 보장성 보험료 납입액', 0),
+    'medical': ('의료비', '총급여 기준 차감 전 공제 대상 의료비 지출액', 0),
+    'rent': ('월세액', '공제 대상 월세 납부액', 0),
+}
+RANGES = ("'tax_payroll'", "'tax_monthly_items'", ANNUAL_RANGE, "'tax_rules'!A:I")
 DEDUCTIONS = PAYROLL_FIELDS[9:18]
 EDITABLE = {
     'payroll': ('tax_payroll', PAYROLL_FIELDS, [*PAYROLL_FIELDS[4:7], PAYROLL_FIELDS[8], *DEDUCTIONS, 'exclude_from_settlement']),
@@ -166,11 +182,12 @@ def calculate(payroll, activity, rules, inputs, applied=None):
                  - activity_sum(*(f'credit_{category}' for category in categories)))
     debit = max(Decimal(0), activity_sum('shinhan_debit')
                 - activity_sum(*(f'debit_{category}' for category in categories)))
+    cash = monthly_or_annual('cash_receipts', '현금 사용액')
+    market = monthly_or_annual('traditional_market', '전통시장 사용액') + activity_sum('credit_market', 'debit_market')
+    transit = activity_sum('transit', 'credit_transit', 'debit_transit')
+    culture = activity_sum('culture_spending', 'credit_culture', 'debit_culture') if culture_allowed else Decimal(0)
     card = card_deductions(
-        gross, credit, debit, monthly_or_annual('cash_receipts', '현금 사용액'),
-        monthly_or_annual('traditional_market', '전통시장 사용액') + activity_sum('credit_market', 'debit_market'),
-        rule_for, transit=activity_sum('transit', 'credit_transit', 'debit_transit'),
-        culture=activity_sum('culture_spending', 'credit_culture', 'debit_culture') if culture_allowed else 0,
+        gross, credit, debit, cash, market, rule_for, transit=transit, culture=culture,
         culture_rate=decimal(culture_rule['rate']) if culture_allowed else Decimal(0),
     )
     other_deductions = housing_deduction + card['total'] + entered('벤처기업출자 공제')
@@ -214,7 +231,9 @@ def calculate(payroll, activity, rules, inputs, applied=None):
                 card_threshold=whole(card['threshold']), lease_limit=whole(lease_limit),
                 lease_interest=whole(lease_interest), lease_prepayment=whole(lease_prepayment),
                 card_general=whole(card['general']), card_additional=whole(card['additional']),
-                card_breakdown={'credit_usage': whole(credit), 'debit_usage': whole(debit),
+                card_breakdown={'credit_usage': whole(credit), 'debit_usage': whole(debit), 'cash_usage': whole(cash),
+                                'market_usage': whole(market), 'transit_usage': whole(transit),
+                                'culture_usage': whole(culture),
                                 **{key: whole(card[key]) for key in (
                     'credit_card', 'debit_card', 'cash_receipt', 'ordinary_subtotal', 'general_limit', 'special_in_general',
                     'traditional_market', 'public_transit', 'culture_spending')}},
@@ -230,6 +249,58 @@ def read_tax_ranges(book, ranges):
     except APIError as exc:
         raise AppError('연말정산 DB를 불러오지 못했습니다. 시트 구성과 접근 권한을 확인하세요.', 503, 'tax_db') from exc
     return [item.get('values', []) for item in result['valueRanges']]
+
+
+def annual_input_state(rows, year):
+    legacy, overrides = {}, {}
+    prefix = f'app:annual:{year}:'
+    for index, row in enumerate(rows[1:], 2):
+        if len(row) < 2:
+            continue
+        label, value = row[:2]
+        if isinstance(label, str) and label.startswith('app:annual:'):
+            field = label.removeprefix(prefix)
+            if field in ANNUAL_INPUTS:
+                if field in overrides:
+                    raise AppError('연말정산 연간 입력 행에 중복 항목이 있습니다.', 503, 'tax_schema')
+                overrides[field] = (index, value)
+        else:
+            legacy[label] = value
+    annual = legacy if str(legacy.get('귀속 연도')) == year else {}
+    inputs = {}
+    for field, (label, basis, minimum) in ANNUAL_INPUTS.items():
+        row, override = overrides.get(field, (None, None))
+        if override not in (None, ''):
+            annual[label] = override
+        value = annual.get(label)
+        inputs[field] = {
+            'label': label, 'basis': basis, 'minimum': minimum,
+            'value': whole(decimal(value)) if value not in (None, '') else minimum,
+            'version': sha256(json.dumps([value, row], ensure_ascii=False).encode()).hexdigest(),
+        }
+    return annual, inputs, overrides
+
+
+def edit_tax_annual(book, year, field, version, value):
+    if not isinstance(field, str) or field not in ANNUAL_INPUTS:
+        raise AppError('직접 수정할 수 있는 공제 근거액을 선택하세요.', 422)
+    minimum = ANNUAL_INPUTS[field][2]
+    if type(value) is not int or not minimum <= value <= 9_000_000_000_000:
+        raise AppError('공제 근거액은 허용 범위의 정수로 입력하세요.', 422)
+    rows = read_tax_ranges(book, (ANNUAL_RANGE,))[0]
+    if not rows or len(rows[0]) < 2:
+        raise AppError('연말정산 연간 입력 탭의 헤더를 확인하세요.', 503, 'tax_schema')
+    _, inputs, overrides = annual_input_state(rows, year)
+    row, override = overrides.get(field, (None, None))
+    if override == value:
+        return
+    if version != inputs[field]['version']:
+        raise AppError('공제 입력값이 변경되었습니다. 새로고침 후 다시 시도하세요.', 409, 'tax_conflict')
+    if row is None:
+        book.values_append(ANNUAL_RANGE, params={'valueInputOption': 'RAW', 'insertDataOption': 'INSERT_ROWS'},
+                           body={'values': [[f'app:annual:{year}:{field}', value]]})
+    else:
+        book.values_update(f"'tax_annual'!B{row}", params={'valueInputOption': 'RAW'}, body={'values': [[value]]})
 
 
 def load_tax_year(book, year):
@@ -258,8 +329,7 @@ def load_tax_year(book, year):
                 row[key] = whole(decimal(value)) if value not in (None, '') else None
     for row in activity:
         row.pop('')
-    annual = {row[0]: row[1] for row in source[2][1:] if len(row) > 1}
-    annual = annual if str(annual.get('귀속 연도')) == year else {}
+    annual, annual_fields, _ = annual_input_state(source[2], year)
     applied = set()
     included_payroll = [row for row in payroll if row['exclude_from_settlement'] != 1]
     summary = calculate(included_payroll, activity, rules, annual, applied) if included_payroll and rules else None
@@ -274,7 +344,7 @@ def load_tax_year(book, year):
             row.pop('other_pay')
     rules = [{**rule, 'applied': id(rule) in applied} for rule in rules]
     return {'year': year, 'payroll': payroll, 'activity': activity, 'rules': rules,
-            'summary': summary, 'withholding': withholding, 'annual_inputs_available': bool(annual), 'method_url': NTS_TAX_FLOW}
+            'summary': summary, 'withholding': withholding, 'annual_fields': annual_fields, 'annual_inputs_available': bool(annual), 'method_url': NTS_TAX_FLOW}
 
 
 def indexed_tax_rows(values, kind):

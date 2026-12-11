@@ -845,6 +845,13 @@ function taxRangeLabel(rules,keys,basis) {
 function taxBasisMarkup(basis) {
  return basis?`<small class="caption tax-estimate-basis">${esc(basis)}</small>`:'';
 }
+function taxAnnualControl(field,inputs,canEdit) {
+ const input=inputs[field];
+ if (!input) return '';
+ const value=field==='personal_count'?`${input.value}명`:money(input.value);
+ return taxBasisMarkup(`${input.basis} ${value}`)+(canEdit
+  ?`<button class="tax-input-edit" type="button" data-tax-annual="${field}" aria-label="${esc(input.label)} 수정">수정</button>`:'');
+}
 function taxCardEstimate(summary,rules) {
  const thresholdRule=rules.find(rule=>rule.rule_key==='card_threshold' && rule.applied);
  const thresholdRatio=thresholdRule?.rate!=null && thresholdRule.rate!==''
@@ -856,12 +863,14 @@ function taxCardEstimate(summary,rules) {
  const general=[
   ['특례 사용액 차감 후 신용카드 사용액',card.credit_usage],
   ['특례 사용액 차감 후 체크카드 사용액',card.debit_usage],
+  ['현금영수증 사용액',card.cash_usage],
   ['신용카드 공제액',card.credit_card],['체크카드 공제액',card.debit_card],
-  ['현금영수증 공제액',card.cash_receipt],['위 세 항목 소계',card.ordinary_subtotal],
+  ['현금영수증 공제액',card.cash_receipt],['신용·체크·현금영수증 공제액 소계',card.ordinary_subtotal],
   ['일반 한도 안에서 반영된 전통시장·대중교통·문화체육 공제액',card.special_in_general],
   ['적용 일반 한도',card.general_limit],
  ];
- const special=[['전통시장',card.traditional_market],['대중교통',card.public_transit],['문화체육',card.culture_spending]];
+ const special=[['전통시장',card.traditional_market,card.market_usage],['대중교통',card.public_transit,card.transit_usage],
+  ['문화체육',card.culture_spending,card.culture_usage]];
  return `<details><summary>카드 등 소득공제</summary><div class="tax-rule-children">
   <details><summary>일반공제 ${money(summary.card_general)}${taxBasisMarkup(thresholdBasis)}</summary>
    ${taxBasisMarkup(generalBand)}
@@ -869,11 +878,12 @@ function taxCardEstimate(summary,rules) {
    <p class="caption">결제수단별 공제액은 최저사용금액을 적용한 후, 일반 한도를 적용하기 전의 금액입니다. 원 미만 절사 때문에 표시 금액의 합이 소계와 소폭 다를 수 있습니다.</p>
   </details>
   <details><summary>추가공제 ${money(summary.card_additional)}${taxBasisMarkup(specialBand)}</summary>
-   <dl class="tax-amount-details">${special.map(([name,amount])=>`<div><dt>${name} 공제액</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>
+   <dl class="tax-amount-details">${special.map(([name,amount,usage])=>`<div><dt>${name} 공제액${taxBasisMarkup('공제 대상 사용액 '+money(usage))}</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>
    <p class="caption">항목별 공제액은 한도 적용 전입니다. 추가공제 합계에는 일반 한도 초과분과 추가 한도를 적용합니다.</p>
   </details></div></details>`;
 }
-function taxEstimateLabel(key,label,summary,rules) {
+function taxEstimateLabel(key,label,summary,rules,inputs,canEdit) {
+ const control=field=>taxAnnualControl(field,inputs,canEdit);
  if (key==='card_deduction' && summary.card_breakdown) return taxCardEstimate(summary,rules);
  const insurance=summary.insurance_breakdown || {};
  const credits=summary.credit_breakdown || {};
@@ -883,21 +893,26 @@ function taxEstimateLabel(key,label,summary,rules) {
   lease_deduction:[['전세이자',summary.lease_interest],['전세중도상환',summary.lease_prepayment],
    ['합산 원리금',summary.lease_interest+summary.lease_prepayment]],
   card_deduction:[['일반공제',summary.card_general],['추가공제',summary.card_additional]],
+  other_deductions:[['주택마련저축 공제',summary.housing_deduction],['카드 등 소득공제',summary.card_deduction],
+   ['벤처기업출자 공제',inputs.venture?.value,'','venture']],
   credits:[['근로소득세액공제',credits.earned_income,[
     taxRangeLabel(rules,['earned_credit_cap'],'한도 적용 총급여액'),
     taxRangeLabel(rules,['earned_credit_low','earned_credit_high'],'공제율 적용 산출세액'),
-   ].filter(Boolean).join(' / ')],['연금계좌',credits.pension_account,taxRangeLabel(rules,['pension_credit'],'총급여액')],['교육비',credits.education],
-   ['기부금',credits.donation],['보험료',credits.insurance],['의료비',credits.medical],['월세액',credits.rent]],
+   ].filter(Boolean).join(' / ')],['연금계좌',credits.pension_account,taxRangeLabel(rules,['pension_credit'],'총급여액'),'pension_account'],
+   ['교육비',credits.education,'','education'],['기부금',credits.donation,'','donation'],
+   ['보험료',credits.insurance,'','insurance'],['의료비',credits.medical,'','medical'],['월세액',credits.rent,'','rent']],
  };
  const rows=breakdowns[key];
  if (!rows) {
-  if (key==='personal_deduction') return `${label} · ${summary.personal_count}인`;
-  const ranges={earned_deduction:['earned_income_deduction','총급여액'],calculated_tax:['income_tax','과세표준']};
+  const ranges={earned_deduction:['earned_income_deduction','총급여액',summary.gross_pay],
+   calculated_tax:['income_tax','과세표준',summary.tax_base]};
   const range=ranges[key];
-  return range?`${label}${taxBasisMarkup(taxRangeLabel(rules,[range[0]],range[1]))}`:label;
+  if (range) return label+taxBasisMarkup(`${range[1]} ${money(range[2])}`)
+   +taxBasisMarkup(taxRangeLabel(rules,[range[0]],range[1]));
+  return label+control(key==='personal_deduction'?'personal_count':key);
  }
  return `<details><summary>${label}</summary><dl class="tax-amount-details">
-  ${rows.map(([name,amount,basis])=>`<div><dt>${name}${taxBasisMarkup(basis)}</dt><dd>${amount==null?'—':money(amount)}</dd></div>`).join('')}</dl>
+  ${rows.map(([name,amount,basis,field])=>`<div><dt>${name}${taxBasisMarkup(basis)}${control(field)}</dt><dd>${amount==null?'—':money(amount)}</dd></div>`).join('')}</dl>
   ${key==='credits'?'<p class="caption">합계는 원 미만 절사 전 금액으로 계산합니다.</p>':''}</details>`;
 }
 function taxReferenceSummary(activity,summary) {
@@ -923,7 +938,7 @@ function taxReferenceSummary(activity,summary) {
   ${summaryTable('참고 항목',taxActivityFields.map(key=>[taxLabels[key],[key]]))}</details>`;
 }
 function taxPage(data, selectedMonth) {
- const {year,payroll,activity,rules,summary,annual_inputs_available,database_url,method_url,withholding}=data;
+ const {year,payroll,activity,rules,summary,annual_inputs_available,database_url,method_url,withholding,annual_fields={}}=data;
  const regularMonths=new Set(payroll.filter(row=>row.payment_type==='regular').map(row=>row.month));
  const steps=[
   ['gross_pay','총급여액'],['earned_deduction','근로소득공제'],['earned_income','근로소득액'],['personal_deduction','기본공제'],
@@ -938,7 +953,7 @@ function taxPage(data, selectedMonth) {
  const estimate=summary?`<div class="table-wrap"><table class="tax-estimate">
   <thead><tr><th scope="col">항목</th><th scope="col">금액</th></tr></thead>
   <tbody>${steps.map(([key,item])=>`<tr class="${primaryTaxSteps.has(key)?'tax-primary-step':''}">
-   <th scope="row">${taxEstimateLabel(key,item,summary,rules)}</th><td>${money(summary[key])}</td></tr>`).join('')}</tbody></table></div>`
+   <th scope="row">${taxEstimateLabel(key,item,summary,rules,annual_fields,Boolean(writable && database_url))}</th><td>${money(summary[key])}</td></tr>`).join('')}</tbody></table></div>`
   :`<p class="caption">${payroll.length && payroll.every(row=>row.exclude_from_settlement===1)
    ?'연말정산 계산에 포함된 급여 기록이 없습니다.':'이 귀속연도의 급여와 세율 기준이 모두 있어야 계산할 수 있습니다.'}</p>`;
  const months=Array.from({length:12},(_,index)=>year+'-'+String(index+1).padStart(2,'0'));
@@ -965,6 +980,30 @@ function taxPage(data, selectedMonth) {
 
   +panel('공제·세율 기준',taxRuleGroups(rules,summary),database_url
    ?`<a href="${esc(database_url)}" target="_blank" rel="noopener noreferrer">Google Sheets에서 기준 관리</a>`:'','선택한 귀속연도의 Google Sheets 기준으로 계산합니다. 굵은 행은 이번 계산에 적용한 기준입니다. 카드 추가공제는 전통시장·대중교통과 총급여 요건을 충족한 문화체육 사용액을 반영합니다. 자녀에 따른 일반한도 가산은 반영하지 않습니다.');
+}
+function openTaxAnnual(field) {
+ const input=taxView?.annual_fields?.[field];
+ if (!input) return;
+ editor={batch:'tax-annual',year:taxView.year,field,version:input.version};
+ $('#editor').classList.remove('dividend-batch-dialog');
+ $('#editor-title').textContent=input.label+' 수정';
+ $('#editor-error').textContent='';
+ const unit=field==='personal_count'?'명':'원';
+ $('#editor-fields').innerHTML=`<label>${esc(input.basis)} (${unit})
+  <input name="annual-value" type="number" step="1" min="${input.minimum}" max="9000000000000" value="${esc(input.value)}" required></label>`;
+ $('#editor').showModal();
+}
+async function saveTaxAnnual(form) {
+ const {year,field,version}=editor;
+ const value=$('[name="annual-value"]',form).valueAsNumber;
+ await api('/tax-settlement/annual/'+year,'PATCH',{field,version,value});
+ $('#editor').close();
+ message('공제 근거액을 저장했습니다.');
+ await render();
+ const button=$(`[data-tax-annual="${field}"]`,workspace);
+ const section=button?.closest('details');
+ if (section) section.open=true;
+ button?.focus({preventScroll:true});
 }
 function openTaxMonth(month,extra=false,extraRow=0) {
  const payments=taxView.payroll.filter(row=>row.month===month);
@@ -1048,6 +1087,18 @@ function deploymentCommitTime(value) {
  return Number.isFinite(date.getTime())?new Intl.DateTimeFormat('ko-KR',{
   timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',
  }).format(date)+' (한국 시간)':'확인 불가';
+}
+let mapleView=null;
+function mapleBossPanel(view) {
+ const completed=view.items.filter(item=>item.cleared).length;
+ const rows=view.items.map(item=>`<li><label>
+  <input type="checkbox" data-maple-boss="${esc(item.id)}" ${item.cleared?'checked':''} ${writable?'':'disabled'}>
+  <span>${esc(item.name)}</span></label></li>`).join('');
+ const content=`${writable?`<form id="maple-boss-add" class="maple-add">
+  <label>보스 이름<input name="name" maxlength="100" required placeholder="예: 카오스 벨룸"></label>
+  <button type="submit">추가</button></form>`:''}
+  ${rows?`<ul class="maple-checklist">${rows}</ul>`:'<p class="section-note">등록한 보스가 없습니다.</p>'}`;
+ return panel('이번 주 보스 체크',content,'',`${view.week} 시작 · 매주 목요일 0시(한국 시간) · ${completed}/${view.items.length} 완료`);
 }
 async function render(focusFilter=null) {
  const sequence=++loadSequence;
@@ -1154,6 +1205,11 @@ async function render(focusFilter=null) {
    if (sequence!==loadSequence) return;
    taxView=data;
    html=taxPage(data,month);
+  } else if(page==='maple-bosses') {
+   const data=await api('/maple-bosses');
+   if (sequence!==loadSequence) return;
+   mapleView=data;
+   html=mapleBossPanel(data);
   } else if(page==='settings') {
    const s=await api('/settings?include_backup=1&include_deployment=1');
    settings=s;
@@ -1456,6 +1512,10 @@ $('#editor-fields').addEventListener('click',e=>{
 $('#editor-form').addEventListener('submit',async e=>{
  e.preventDefault();const save=$('#editor-save');save.disabled=true;$('#editor-error').textContent='';
  try {
+  if (editor.batch==='tax-annual') {
+   await saveTaxAnnual(e.target);
+   return;
+  }
   if (editor.batch==='tax-month') {
    await saveTaxMonth(e.target);
    return;
@@ -1560,7 +1620,10 @@ workspace.addEventListener('click',async e=>{
  }
  el.disabled=true;
  try {
-  if(el.dataset.taxEdit || el.dataset.taxExtra){
+  if(el.dataset.taxAnnual){
+   if (!workspace.hasAttribute('aria-busy')) openTaxAnnual(el.dataset.taxAnnual);
+  }
+  else if(el.dataset.taxEdit || el.dataset.taxExtra){
    if (!workspace.hasAttribute('aria-busy')) openTaxMonth(el.dataset.taxEdit || el.dataset.taxExtra, Boolean(el.dataset.taxExtra), Number(el.dataset.taxExtraRow || 0));
   }
   else if(el.dataset.add==='dividends') openDividendBatch();
@@ -1765,7 +1828,42 @@ async function changeTaxExclusion(input) {
   current.focus({preventScroll:true});
  }
 }
+workspace.addEventListener('submit',async e=>{
+ const form=e.target;
+ if (form.id!=='maple-boss-add') return;
+ e.preventDefault();
+ const button=$('button',form);
+ if (button.disabled) return;
+ button.disabled=true;
+ try {
+  await api('/maple-bosses','POST',{name:$('[name="name"]',form).value.trim()});
+  await render();
+  $('#maple-boss-add input')?.focus({preventScroll:true});
+ } catch (error) {
+  message(error.message,true);
+ } finally {
+  button.disabled=false;
+ }
+});
+async function changeMapleBoss(input) {
+ const id=input.dataset.mapleBoss;
+ input.disabled=true;
+ try {
+  await api('/maple-bosses','PATCH',{id,week:mapleView.week,cleared:input.checked});
+  await render();
+  $(`[data-maple-boss="${id}"]`,workspace)?.focus({preventScroll:true});
+ } catch (error) {
+  input.checked=!input.checked;
+  message(error.message,true);
+ } finally {
+  input.disabled=false;
+ }
+}
 workspace.addEventListener('change',e=>{
+ if ('mapleBoss' in e.target.dataset) {
+  changeMapleBoss(e.target);
+  return;
+ }
  if ('taxExclude' in e.target.dataset) {
   changeTaxExclusion(e.target);
   return;

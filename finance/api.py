@@ -12,10 +12,11 @@ from .actuals import download_latest, last_imported_backup, monthly_actuals, pub
 from .auth import login_required
 from .deployment import deployment_config, latest_branch_commit
 from .expense_events import selected_events, set_event
+from .maple_bosses import add_boss, checklist, current_week, set_cleared
 from .schema import AppError
 from .services import (CATEGORY_TABLES, CLOSING_ACCOUNT_DETAIL, CLOSING_LOAN_TOTAL, DIVIDEND_GROUPS, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, closing_balance_rows, copy_budget, create_dividend_batch, date_value, deposit_assets, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
 from .store import GoogleSheets, operation
-from .tax_settlement import edit_tax_month, load_tax_year
+from .tax_settlement import edit_tax_annual, edit_tax_month, load_tax_year
 
 bp = Blueprint('api', __name__, url_prefix='/api/v1')
 RESOURCES = {'accounts': 'accounts', 'asset-items': 'asset_items', 'budgets': 'budget_items', 'recurring-items': 'recurring_items', 'asset-snapshots': 'asset_snapshots', 'liabilities': 'liabilities', 'liability-snapshots': 'liability_snapshots', 'holdings': 'holdings', 'dividends': 'dividends', 'realized-gains': 'realized_gains'}
@@ -131,6 +132,33 @@ def update_tax_settlement(month):
     except (APIError, GoogleAuthError, OSError, RequestException, SpreadsheetNotFound) as exc:
         raise AppError('연말정산 저장을 확인하지 못했습니다. 시트 편집 권한과 연결을 확인하세요.', 503, 'tax_write') from exc
     return ok({'month': month})
+
+
+@bp.patch('/tax-settlement/annual/<year>')
+def update_tax_annual(year):
+    if not re.fullmatch(r'[1-9]\d{3}', year):
+        raise AppError('연도는 YYYY 형식이어야 합니다.', 400)
+    repo = repository()
+    if not isinstance(repo.backend, GoogleSheets):
+        raise AppError('연말정산 Google Sheets 연결이 필요합니다.', 403, 'tax_db')
+    payload = body(('field', 'version', 'value'))
+    try:
+        with repo.locked():
+            edit_tax_annual(repo.backend.book, year, payload.get('field'), payload.get('version'), payload.get('value'))
+    except (APIError, GoogleAuthError, OSError, RequestException, SpreadsheetNotFound) as exc:
+        raise AppError('연간 공제 입력을 저장하지 못했습니다. 시트 편집 권한과 연결을 확인하세요.', 503, 'tax_write') from exc
+    return ok({'year': year})
+
+
+@bp.route('/maple-bosses', methods=['GET', 'POST', 'PATCH'])
+def maple_bosses():
+    repo = repository()
+    if request.method == 'GET':
+        return ok(checklist(repo.read(), current_week()))
+    if request.method == 'POST':
+        return ok(add_boss(repo, g.request_id, body(('name',)).get('name')), 201)
+    payload = body(('id', 'week', 'cleared'))
+    return ok(set_cleared(repo, g.request_id, payload.get('id'), payload.get('week'), payload.get('cleared')))
 
 
 @bp.get('/dashboard')

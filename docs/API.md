@@ -75,3 +75,7 @@
 `POST /closings/<month>/actual-preview`는 선택 월의 예산과 실제 수입·지출 집계를 미리 보여줍니다. `POST /closings/<month>/actual-finalize`에 미리보기의 `expected_version`, `data_hash`, 선택 `memo`를 전달하면 해당 시점의 비교 입력과 이벤트 지출 표시를 새 리비전으로 확정합니다. `PATCH /closings/<month>/memo`는 `expected_version`과 `memo`로 메모만 새 리비전에 저장합니다. `GET /closings/<month>`의 `snapshots`에서 리비전별 저장 내역을 조회합니다.
 
 `GET /tax-settlement?year=YYYY`는 연간 예상 세액과 월별 급여·참고 항목을 반환합니다. `PATCH /tax-settlement/YYYY-MM`의 `changes`에는 `kind` (`payroll` 또는 `activity`), `row`, `version`, 원 단위 정수 또는 `null`인 `values`를 전달합니다. 해당 월에 정기급여나 참고 행이 없으면 `row: 0`으로 생성할 수 있습니다. 별도지급은 `kind: "payroll"`, `row: 0`, `payment_label`(1~100자)로 추가합니다. 동일한 요청 ID와 내용으로 재시도하면 별도지급 행을 중복 생성하지 않습니다. 기존 급여 행의 `values.exclude_from_settlement`에 1을 보내면 연말정산 계산에서 제외하고, 0을 보내면 다시 포함합니다. 조회 응답의 공제·세율 기준에서 `applied`는 이번 계산에 적용한 행을 나타냅니다.
+
+`PATCH /tax-settlement/annual/YYYY`는 `field`, `version`, 원 단위 정수 또는 기본공제 인원인 `value`를 받아 연간 공제 근거액을 저장합니다. 필드 ID와 현재 값의 버전은 연말정산 조회 응답의 `annual_fields`에 포함됩니다.
+
+`GET /maple-bosses`는 목요일 0시(한국 시간)에 시작하는 현재 주차와 보스별 완료 상태를 반환합니다. `POST /maple-bosses`에 `name`을 보내면 등록할 수 있습니다. `PATCH /maple-bosses`는 해당 조회에서 받은 `week`, 보스 `id`, 불리언 `cleared`를 받아 체크 상태를 저장합니다.

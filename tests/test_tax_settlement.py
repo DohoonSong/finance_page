@@ -245,3 +245,34 @@ def test_payroll_exclusion_persists_separately_and_filters_only_the_annual_calcu
     payroll_rows[1][-1] = 1
     payroll_rows[2] = [*extra, *([''] * 15), 1]
     assert load_tax_year(book, '2026')['summary'] is None
+
+
+def test_annual_inputs_keep_legacy_rows_and_isolate_years():
+    from finance.tax_settlement import ANNUAL_RANGE, annual_input_state, edit_tax_annual
+
+    rows = [['항목', '금액'], ['귀속 연도', 2026], ['교육비', 400_000], ['현금 사용액', 100_000]]
+    book = Mock()
+    book.values_batch_get.return_value = {'valueRanges': [{'values': rows}]}
+    annual, fields, _ = annual_input_state(rows, '2026')
+    assert annual['현금 사용액'] == 100_000
+    assert fields['education']['value'] == 400_000
+
+    edit_tax_annual(book, '2026', 'education', fields['education']['version'], 600_000)
+    book.values_append.assert_called_once_with(
+        ANNUAL_RANGE, params={'valueInputOption': 'RAW', 'insertDataOption': 'INSERT_ROWS'},
+        body={'values': [['app:annual:2026:education', 600_000]]},
+    )
+    rows.append(['app:annual:2026:education', 600_000])
+    annual, updated, _ = annual_input_state(rows, '2026')
+    assert annual['교육비'] == 600_000 and rows[2] == ['교육비', 400_000]
+    assert annual_input_state(rows, '2027')[1]['education']['value'] == 0
+    edit_tax_annual(book, '2026', 'education', fields['education']['version'], 600_000)
+    book.values_update.assert_not_called()
+    with pytest.raises(AppError, match='변경되었습니다'):
+        edit_tax_annual(book, '2026', 'education', fields['education']['version'], 0)
+    edit_tax_annual(book, '2026', 'education', updated['education']['version'], 0)
+    book.values_update.assert_called_once_with(
+        "'tax_annual'!B5", params={'valueInputOption': 'RAW'}, body={'values': [[0]]},
+    )
+    with pytest.raises(AppError, match='직접 수정'):
+        edit_tax_annual(book, '2026', 'card_deduction', None, 10)

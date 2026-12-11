@@ -656,3 +656,24 @@ def test_asset_can_change_in_december_without_changing_november_history(send, cl
                 {'expected_version': 1, 'amount': 900}, 'PATCH').status_code == 200
     assert client.get('/api/v1/assets?date=2026-12-31').json['data']['by_currency']['KRW']['assets_total'] == 900
     assert client.get('/api/v1' + path).json['data'] == before
+
+
+def test_maple_boss_checklist_tracks_completion_by_week(client, send, monkeypatch):
+    week = '2026-12-10'
+    monkeypatch.setattr('finance.api.current_week', lambda: week)
+    monkeypatch.setattr('finance.maple_bosses.current_week', lambda: week)
+    path = '/maple-bosses'
+    assert client.get(path).status_code == 200
+    assert client.get('/api/v1' + path).json['data'] == {'week': week, 'items': []}
+    created = send(path, {'name': '카오스 벨룸'})
+    assert created.status_code == 201
+    boss = created.json['data']
+    assert send(path, {'name': boss['name']}).status_code == 409
+    checked = send(path, {'id': boss['id'], 'week': week, 'cleared': True}, 'PATCH')
+    assert checked.json['data']['cleared'] is True
+    assert client.get('/api/v1' + path).json['data']['items'][0]['cleared'] is True
+    assert 'maple_boss/' not in client.get('/api/v1/settings').text
+
+    week = '2026-12-17'
+    assert client.get('/api/v1' + path).json['data']['items'] == [boss]
+    assert send(path, {'id': boss['id'], 'week': '2026-12-10', 'cleared': False}, 'PATCH').status_code == 409

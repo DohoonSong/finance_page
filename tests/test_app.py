@@ -692,7 +692,17 @@ def test_weekly_boss_catalog_and_limits_are_enforced_per_character_and_difficult
     def check(character, boss_id, cleared=True):
         return send(path, {'id': boss_id, 'week': week, 'cleared': cleared, 'character': character}, 'PATCH')
 
+    def plan(character, variants):
+        return send(path + '/plan/' + character, {'plan': variants}, 'PATCH')
+
     view = get()
+    assert view['characters'][0]['plan'] == view['characters'][1]['plan'] == [
+        'adversary-easy', 'kalos-easy', 'seren-normal', 'darknell-hard', 'verus-hilla-hard',
+        'gloom-chaos', 'will-hard', 'lucid-hard', 'slime-chaos', 'lotus-hard', 'damien-hard', 'papulatus',
+    ]
+    assert all(not row['plan'] for row in view['characters'][2:])
+    assert check('lara', 'lotus-hard').json['error']['code'] == 'maple_boss_not_planned'
+    assert plan('lara', ['lotus-hard', 'lotus-normal']).status_code == 422
     assert [row['name'] for row in view['characters']] == [
         '캡틴', '레테', '라라', '불독', '신궁', '블래스터', '플레임위자드', '나이트로드', '엔젤릭버스터',
     ]
@@ -702,17 +712,29 @@ def test_weekly_boss_catalog_and_limits_are_enforced_per_character_and_difficult
     ]
     first_six = view['characters'][:6]
     for row in first_six:
+        if 'lotus-hard' not in row['plan']:
+            assert plan(row['id'], ['lotus-hard']).status_code == 200
         assert check(row['id'], 'lotus-hard').status_code == 200
+    assert plan('flame-wizard', ['lotus-hard']).status_code == 200
     assert get()['server_counts']['lotus-hard'] == 6
     assert check('flame-wizard', 'lotus-hard').json['error']['code'] == 'maple_server_limit'
+    assert plan('flame-wizard', ['lotus-normal']).status_code == 200
     assert check('flame-wizard', 'lotus-normal').status_code == 200
     assert check('captain', 'lotus-normal').json['error']['code'] == 'maple_boss_duplicate'
     assert check('captain', 'lotus-hard', False).status_code == 200
+    assert plan('night-lord', ['lotus-hard']).status_code == 200
     assert check('night-lord', 'lotus-hard').status_code == 200
 
+    first_twelve = [boss['variants'][0]['id'] for boss in view['bosses'][:12]]
+    assert plan('angelic-buster', [*first_twelve, 'gloom-normal']).status_code == 422
+    assert plan('angelic-buster', first_twelve).status_code == 200
     for boss in view['bosses'][:12]:
         assert check('angelic-buster', boss['variants'][0]['id']).status_code == 200
     assert check('angelic-buster', 'gloom-normal').json['error']['code'] == 'maple_character_limit'
+    assert plan('angelic-buster', [*first_twelve[1:], 'gloom-normal']).status_code == 200
+    after_edit = get()
+    assert 'zakum' in after_edit['characters'][-1]['cleared']
+    assert after_edit['server_counts']['zakum'] == 1
     assert check('angelic-buster', 'zakum', False).status_code == 200
     assert check('angelic-buster', 'gloom-normal').status_code == 200
 
@@ -720,3 +742,4 @@ def test_weekly_boss_catalog_and_limits_are_enforced_per_character_and_difficult
     fresh = get()
     assert fresh['server_counts'] == {}
     assert all(not row['cleared'] for row in fresh['characters'])
+    assert fresh['characters'][-1]['plan'] == [*first_twelve[1:], 'gloom-normal']

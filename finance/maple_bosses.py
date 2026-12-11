@@ -30,13 +30,60 @@ DIFFICULTY_IDS = {'이지': 'easy', '노말': 'normal', '하드': 'hard', '카�
 BOSSES = tuple(
     {'name': name, 'variants': [
         {'id': f'{boss_id}-{DIFFICULTY_IDS[mode]}', 'difficulty': mode} for mode in modes
-    ] if modes else [{'id': boss_id, 'difficulty': ''}]}
+    ] if modes else [{'id': boss_id, 'difficulty': '카오스' if boss_id == 'papulatus' else ''}]}
     for boss_id, name, modes in BOSS_CATALOG
 )
 BOSS_BY_VARIANT = {variant['id']: index for index, boss in enumerate(BOSSES) for variant in boss['variants']}
 CHARACTER_LIMIT = 12
 SERVER_LIMIT = 6
 WEEK_PREFIX = MAPLE_BOSS_PREFIX + 'weekly/'
+
+
+PLAN_PREFIX = MAPLE_BOSS_PREFIX + 'plan/'
+INITIAL_PLAN = (
+    'adversary-easy', 'kalos-easy', 'seren-normal', 'darknell-hard', 'verus-hilla-hard',
+    'gloom-chaos', 'will-hard', 'lucid-hard', 'slime-chaos', 'lotus-hard', 'damien-hard', 'papulatus',
+)
+
+
+def valid_variants(variants):
+    return isinstance(variants, list) and all(
+        isinstance(variant, str) and variant in BOSS_BY_VARIANT for variant in variants)
+
+
+def character_plans(data):
+    plans = {character: list(INITIAL_PLAN) if character in ('captain', 'lete') else []
+             for character in CHARACTERS}
+    for row in data['settings']:
+        if not row['key'].startswith(PLAN_PREFIX):
+            continue
+        character = row['key'][len(PLAN_PREFIX):]
+        if character not in plans:
+            continue
+        try:
+            variants = json.loads(row['value'])
+            if not valid_variants(variants):
+                raise ValueError('invalid boss plan')
+            plans[character] = variants
+        except (TypeError, ValueError) as exc:
+            raise AppError('메이플 보스 계획의 형식을 확인하세요.', 503) from exc
+    return plans
+
+
+def save_character_plan(repo, request_id, character, variants):
+    if not isinstance(character, str) or character not in CHARACTERS or not valid_variants(variants):
+        raise AppError('캐릭터와 보스 목록을 확인하세요.', 422)
+    if len(variants) > CHARACTER_LIMIT:
+        raise AppError('주간 보스는 캐릭터당 최대 12마리까지 저장할 수 있습니다.', 422)
+    if len({BOSS_BY_VARIANT[variant] for variant in variants}) != len(variants):
+        raise AppError('같은 보스는 난이도 하나만 선택하세요.', 422)
+
+    def plan(raw, data):
+        key = PLAN_PREFIX + character
+        write = setting_update(raw, key, json.dumps(variants, separators=(',', ':')))
+        return [[write]], {'character': character, 'plan': variants}
+
+    return repo.mutate(request_id, ['maple_boss_plan', character, variants], plan)
 
 
 def weekly_clears(data, week):
@@ -51,8 +98,7 @@ def weekly_clears(data, week):
             continue
         try:
             variants = json.loads(row['value'])
-            if not isinstance(variants, list) or any(
-                    not isinstance(variant, str) or variant not in BOSS_BY_VARIANT for variant in variants):
+            if not valid_variants(variants):
                 raise ValueError('invalid boss entries')
             result[character] = set(variants)
         except (TypeError, ValueError) as exc:
@@ -62,10 +108,11 @@ def weekly_clears(data, week):
 
 def weekly_checklist(data, week):
     cleared = weekly_clears(data, week)
+    plans = character_plans(data)
     counts = Counter(variant for variants in cleared.values() for variant in variants)
     return {
         **checklist(data, week), 'bosses': BOSSES,
-        'characters': [{'id': character, 'name': name, 'cleared': sorted(cleared[character])}
+        'characters': [{'id': character, 'name': name, 'plan': plans[character], 'cleared': sorted(cleared[character])}
                        for character, name in CHARACTERS.items()],
         'server_counts': counts, 'character_limit': CHARACTER_LIMIT, 'server_limit': SERVER_LIMIT,
     }
@@ -89,6 +136,8 @@ def set_weekly_boss(repo, request_id, character, variant, week, cleared):
                 raise AppError('이 캐릭터는 같은 보스의 다른 난이도를 이미 완료했습니다.', 409, 'maple_boss_duplicate')
             if len(entries) >= CHARACTER_LIMIT:
                 raise AppError('이 캐릭터의 주간 보스 한도 12마리에 도달했습니다.', 409, 'maple_character_limit')
+            if variant not in character_plans(data)[character]:
+                raise AppError('이 보스를 캐릭터의 주간 목록에 먼저 저장하세요.', 409, 'maple_boss_not_planned')
             if sum(variant in existing for existing in roster.values()) >= SERVER_LIMIT:
                 raise AppError('이 보스·난이도의 서버 보상 한도 6회에 도달했습니다.', 409, 'maple_server_limit')
             entries.add(variant)

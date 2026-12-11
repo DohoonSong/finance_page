@@ -1091,30 +1091,40 @@ function deploymentCommitTime(value) {
 let mapleView=null;
 let mapleCharacter='';
 let mapleSaving=false;
+let maplePlanEditing=false;
 function mapleBossPanel(view) {
  const character=view.characters.find(row=>row.id===mapleCharacter) || view.characters[0];
  const completed=new Set(character.cleared);
+ const planned=new Set(character.plan);
  const controls=view.characters.map(row=>`<button type="button" data-maple-character="${esc(row.id)}"
-  aria-pressed="${row.id===character.id}">${esc(row.name)} <small>${row.cleared.length}/${view.character_limit}</small></button>`).join('');
- const rows=view.bosses.map(boss=>{
-  const bossCompleted=boss.variants.some(variant=>completed.has(variant.id));
-  const difficulties=boss.variants.map(variant=>{
-   const checked=completed.has(variant.id);
-   const count=view.server_counts[variant.id] ?? 0;
-   const full=count>=view.server_limit;
-   const blocked=!checked && (bossCompleted || completed.size>=view.character_limit || full);
-   const label=[character.name,boss.name,variant.difficulty,'보상 완료'].filter(Boolean).join(' ');
-   return `<label class="maple-difficulty">
-    <input type="checkbox" data-maple-boss="${esc(variant.id)}" aria-label="${esc(label)}"
+  aria-pressed="${row.id===character.id}">${esc(row.name)} <small>${row.cleared.filter(id=>row.plan.includes(id)).length}/${row.plan.length}</small></button>`).join('');
+ const variants=new Map(view.bosses.flatMap(boss=>boss.variants.map(variant=>[variant.id,{...variant,name:boss.name}])));
+ const completedBosses=new Set(character.cleared.map(id=>variants.get(id).name));
+ const rows=[...planned,...character.cleared.filter(id=>!planned.has(id))].map(id=>{
+  const {name,difficulty}=variants.get(id);
+  const checked=completed.has(id);
+  const count=view.server_counts[id] ?? 0;
+  const full=count>=view.server_limit;
+  const blocked=!checked && (completedBosses.has(name) || completed.size>=view.character_limit || full);
+  const label=[difficulty,name].filter(Boolean).join(' ');
+  return `<li><label class="maple-difficulty">
+    <input type="checkbox" data-maple-boss="${esc(id)}" aria-label="${esc(character.name+' '+label+' 보상 완료')}"
      ${checked?'checked':''} ${!writable || blocked?'disabled':''}>
-    ${variant.difficulty?`<span>${esc(variant.difficulty)}</span>`:''}
-    <small>서버 ${count}/${view.server_limit}${full?' · 한도 도달':''}</small></label>`;
-  }).join('');
-  return `<li><strong>${esc(boss.name)}</strong><div class="maple-difficulties">${difficulties}</div></li>`;
+    <strong>${esc(label)}</strong></label>
+    <small>서버 ${count}/${view.server_limit}${full?' · 한도 도달':''}${planned.has(id)?'':' · 이번 주에 이미 완료'}</small></li>`;
  }).join('');
+ const editForm=`<form id="maple-plan-form">
+  <p class="section-note"><output id="maple-plan-count">${planned.size}</output>/${view.character_limit}마리 선택</p>
+  <div class="maple-plan-fields">${view.bosses.map(boss=>`<label>${esc(boss.name)}<select name="boss">
+   <option value="">미선택</option>
+   ${boss.variants.map(variant=>`<option value="${esc(variant.id)}" ${planned.has(variant.id)?'selected':''}>
+    ${esc(variant.difficulty || '주간')}</option>`).join('')}</select></label>`).join('')}</div>
+  <div class="dialog-actions"><button type="button" data-maple-plan="cancel">취소</button>
+   <button type="submit" class="primary">목록 저장</button></div></form>`;
  const content=`<div class="maple-characters" role="group" aria-label="캐릭터 선택">${controls}</div>
-  <h3>${esc(character.name)} · ${completed.size}/${view.character_limit} 완료</h3>
-  <ul class="maple-checklist">${rows}</ul>`;
+  <div class="maple-plan-heading"><h3>${esc(character.name)} · ${character.plan.filter(id=>completed.has(id)).length}/${planned.size} 완료</h3>
+   ${writable && !maplePlanEditing?'<button type="button" data-maple-plan="edit">주간 목록 수정</button>':''}</div>
+  ${maplePlanEditing?editForm:rows?`<ul class="maple-checklist">${rows}</ul>`:'<p class="section-note">저장한 주간 보스가 없습니다.</p>'}`;
  return panel('이번 주 보스 체크',content,'',
   `${view.week} 시작 · 매주 목요일 0시(한국 시간) · 캐릭터당 ${view.character_limit}마리 · 동일 보스·난이도 서버 보상 ${view.server_limit}회`);
 }
@@ -1580,8 +1590,17 @@ workspace.addEventListener('click',async e=>{
  if (el.dataset.mapleCharacter) {
   if (mapleSaving || workspace.hasAttribute('aria-busy')) return;
   mapleCharacter=el.dataset.mapleCharacter;
+  maplePlanEditing=false;
   workspace.innerHTML=mapleBossPanel(mapleView);
   $('[data-maple-character][aria-pressed="true"]',workspace)?.focus({preventScroll:true});
+  return;
+ }
+ if (el.dataset.maplePlan) {
+  if (!mapleSaving && !workspace.hasAttribute('aria-busy')) {
+   maplePlanEditing=el.dataset.maplePlan==='edit';
+   workspace.innerHTML=mapleBossPanel(mapleView);
+   $(maplePlanEditing?'#maple-plan-form select':'[data-maple-plan="edit"]',workspace)?.focus({preventScroll:true});
+  }
   return;
  }
  if (el.dataset.holdingPage) {
@@ -1853,6 +1872,33 @@ async function changeTaxExclusion(input) {
   current.focus({preventScroll:true});
  }
 }
+workspace.addEventListener('submit',async e=>{
+ const form=e.target;
+ if (form.id!=='maple-plan-form') return;
+ e.preventDefault();
+ if (mapleSaving || workspace.hasAttribute('aria-busy')) return;
+ const character=mapleView.characters.find(row=>row.id===mapleCharacter) || mapleView.characters[0];
+ const selected=[...form.querySelectorAll('select')].map(input=>input.value).filter(Boolean);
+ if (selected.length>mapleView.character_limit) {
+  message(`주간 목록은 최대 ${mapleView.character_limit}마리까지 저장할 수 있습니다.`,true);
+  return;
+ }
+ const plan=[...character.plan.filter(id=>selected.includes(id)),...selected.filter(id=>!character.plan.includes(id))];
+ const save=$('[type="submit"]',form);
+ mapleSaving=true;
+ save.disabled=true;
+ try {
+  await api('/maple-bosses/plan/'+character.id,'PATCH',{plan});
+  maplePlanEditing=false;
+  await render();
+  $('[data-maple-plan="edit"]',workspace)?.focus({preventScroll:true});
+ } catch (error) {
+  message(error.message,true);
+ } finally {
+  save.disabled=false;
+  mapleSaving=false;
+ }
+});
 async function changeMapleBoss(input) {
  const checked=input.checked;
  if (mapleSaving || workspace.hasAttribute('aria-busy')) {
@@ -1876,6 +1922,11 @@ async function changeMapleBoss(input) {
  }
 }
 workspace.addEventListener('change',e=>{
+ const mapleForm=e.target.closest('#maple-plan-form');
+ if (mapleForm) {
+  $('#maple-plan-count',mapleForm).textContent=[...mapleForm.querySelectorAll('select')].filter(input=>input.value).length;
+  return;
+ }
  if ('mapleBoss' in e.target.dataset) {
   changeMapleBoss(e.target);
   return;

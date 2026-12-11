@@ -1,5 +1,7 @@
 """Personal weekly boss checklist stored in the existing settings sheet."""
 
+import json
+from collections import Counter
 from datetime import datetime, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -7,6 +9,95 @@ from zoneinfo import ZoneInfo
 from .schema import AppError
 from .services import MAPLE_BOSS_PREFIX, now
 from .store import operation
+
+
+CHARACTERS = {
+    'captain': '캡틴', 'lete': '레테', 'lara': '라라', 'fire-poison': '불독', 'marksman': '신궁',
+    'blaster': '블래스터', 'flame-wizard': '플레임위자드', 'night-lord': '나이트로드',
+    'angelic-buster': '엔젤릭버스터',
+}
+BOSS_CATALOG = (
+    ('zakum', '자쿰', ()), ('magnus', '매그너스', ()), ('papulatus', '파풀라투스', ()),
+    ('crimson-queen', '블러디퀸', ()), ('pierre', '피에르', ()), ('von-bon', '반반', ()), ('vellum', '벨룸', ()),
+    ('lotus', '스우', ('노말', '하드')), ('damien', '데미안', ('노말', '하드')),
+    ('slime', '가디언엔젤슬라임', ('노말', '카오스')), ('lucid', '루시드', ('이지', '노말', '하드')),
+    ('will', '윌', ('이지', '노말', '하드')), ('gloom', '더스크', ('노말', '카오스')),
+    ('verus-hilla', '진힐라', ('노말', '하드')), ('darknell', '듄켈', ('노말', '하드')),
+    ('seren', '세렌', ('노말', '하드')), ('kalos', '칼로스', ('이지', '노말')),
+    ('adversary', '대적자', ('이지', '노말')),
+)
+DIFFICULTY_IDS = {'이지': 'easy', '노말': 'normal', '하드': 'hard', '카오스': 'chaos'}
+BOSSES = tuple(
+    {'name': name, 'variants': [
+        {'id': f'{boss_id}-{DIFFICULTY_IDS[mode]}', 'difficulty': mode} for mode in modes
+    ] if modes else [{'id': boss_id, 'difficulty': ''}]}
+    for boss_id, name, modes in BOSS_CATALOG
+)
+BOSS_BY_VARIANT = {variant['id']: index for index, boss in enumerate(BOSSES) for variant in boss['variants']}
+CHARACTER_LIMIT = 12
+SERVER_LIMIT = 6
+WEEK_PREFIX = MAPLE_BOSS_PREFIX + 'weekly/'
+
+
+def weekly_clears(data, week):
+    prefix = f'{WEEK_PREFIX}{week}/'
+    result = {character: set() for character in CHARACTERS}
+    for row in data['settings']:
+        key = row['key']
+        if not key.startswith(prefix):
+            continue
+        character = key[len(prefix):]
+        if character not in result:
+            continue
+        try:
+            variants = json.loads(row['value'])
+            if not isinstance(variants, list) or any(
+                    not isinstance(variant, str) or variant not in BOSS_BY_VARIANT for variant in variants):
+                raise ValueError('invalid boss entries')
+            result[character] = set(variants)
+        except (TypeError, ValueError) as exc:
+            raise AppError('메이플 보스 주간 기록의 형식을 확인하세요.', 503) from exc
+    return result
+
+
+def weekly_checklist(data, week):
+    cleared = weekly_clears(data, week)
+    counts = Counter(variant for variants in cleared.values() for variant in variants)
+    return {
+        **checklist(data, week), 'bosses': BOSSES,
+        'characters': [{'id': character, 'name': name, 'cleared': sorted(cleared[character])}
+                       for character, name in CHARACTERS.items()],
+        'server_counts': counts, 'character_limit': CHARACTER_LIMIT, 'server_limit': SERVER_LIMIT,
+    }
+
+
+def set_weekly_boss(repo, request_id, character, variant, week, cleared):
+    if (not isinstance(character, str) or character not in CHARACTERS or not isinstance(variant, str)
+            or variant not in BOSS_BY_VARIANT or not isinstance(week, str) or type(cleared) is not bool):
+        raise AppError('캐릭터, 보스 난이도와 완료 여부를 확인하세요.', 422)
+
+    def plan(raw, data):
+        if week != current_week():
+            raise AppError('보스 체크 주차가 바뀌었습니다. 새로고침 후 다시 시도하세요.', 409)
+        roster = weekly_clears(data, week)
+        entries = roster[character]
+        result = {'character': character, 'id': variant, 'cleared': cleared}
+        if (variant in entries) == cleared:
+            return [], result
+        if cleared:
+            if any(BOSS_BY_VARIANT[existing] == BOSS_BY_VARIANT[variant] for existing in entries):
+                raise AppError('이 캐릭터는 같은 보스의 다른 난이도를 이미 완료했습니다.', 409, 'maple_boss_duplicate')
+            if len(entries) >= CHARACTER_LIMIT:
+                raise AppError('이 캐릭터의 주간 보스 한도 12마리에 도달했습니다.', 409, 'maple_character_limit')
+            if sum(variant in existing for existing in roster.values()) >= SERVER_LIMIT:
+                raise AppError('이 보스·난이도의 서버 보상 한도 6회에 도달했습니다.', 409, 'maple_server_limit')
+            entries.add(variant)
+        else:
+            entries.remove(variant)
+        key = f'{WEEK_PREFIX}{week}/{character}'
+        return [[setting_update(raw, key, json.dumps(sorted(entries), separators=(',', ':')))]], result
+
+    return repo.mutate(request_id, ['maple_weekly_boss', character, variant, week, cleared], plan)
 
 
 def current_week():

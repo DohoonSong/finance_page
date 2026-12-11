@@ -12,7 +12,7 @@ from .actuals import download_latest, last_imported_backup, monthly_actuals, pub
 from .auth import login_required
 from .deployment import deployment_config, latest_branch_commit
 from .expense_events import selected_events, set_event
-from .maple_bosses import add_boss, checklist, current_week, set_cleared
+from .maple_bosses import add_boss, current_week, set_cleared, set_weekly_boss, weekly_checklist
 from .schema import AppError
 from .services import (CATEGORY_TABLES, CLOSING_ACCOUNT_DETAIL, CLOSING_LOAN_TOTAL, DIVIDEND_GROUPS, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, closing_balance_rows, copy_budget, create_dividend_batch, date_value, deposit_assets, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
 from .store import GoogleSheets, operation
@@ -154,10 +154,13 @@ def update_tax_annual(year):
 def maple_bosses():
     repo = repository()
     if request.method == 'GET':
-        return ok(checklist(repo.read(), current_week()))
+        return ok(weekly_checklist(repo.read(), current_week()))
     if request.method == 'POST':
         return ok(add_boss(repo, g.request_id, body(('name',)).get('name')), 201)
-    payload = body(('id', 'week', 'cleared'))
+    payload = body(('id', 'week', 'cleared', 'character'))
+    if 'character' in payload:
+        return ok(set_weekly_boss(repo, g.request_id, payload['character'], payload.get('id'),
+                                  payload.get('week'), payload.get('cleared')))
     return ok(set_cleared(repo, g.request_id, payload.get('id'), payload.get('week'), payload.get('cleared')))
 
 

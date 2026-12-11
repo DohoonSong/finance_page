@@ -78,4 +78,5 @@
 
 `PATCH /tax-settlement/annual/YYYY`는 `field`, `version`, 원 단위 정수 또는 기본공제 인원인 `value`를 받아 연간 공제 근거액을 저장합니다. 필드 ID와 현재 값의 버전은 연말정산 조회 응답의 `annual_fields`에 포함됩니다.
 
-`GET /maple-bosses`는 목요일 0시(한국 시간)에 시작하는 현재 주차와 보스별 완료 상태를 반환합니다. `POST /maple-bosses`에 `name`을 보내면 등록할 수 있습니다. `PATCH /maple-bosses`는 해당 조회에서 받은 `week`, 보스 `id`, 불리언 `cleared`를 받아 체크 상태를 저장합니다.
+
+`GET /maple-bosses`는 목요일 0시(한국 시간)에 시작하는 현재 주차, 보스와 난이도, 캐릭터별 완료 목록, 동일 보스·난이도별 서버 보상 횟수를 반환합니다. `PATCH /maple-bosses`에 `week`, `character`, 난이도 항목 `id`, 불리언 `cleared`를 전달합니다. 캐릭터당 12마리와 동일 보스·난이도당 서버 전체 6회 한도를 적용하며, 한 캐릭터에서 같은 보스의 난이도를 중복 체크할 수 없습니다. 기존 사용자 등록 목록의 API는 계속 지원합니다.

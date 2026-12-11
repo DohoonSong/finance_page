@@ -664,7 +664,8 @@ def test_maple_boss_checklist_tracks_completion_by_week(client, send, monkeypatc
     monkeypatch.setattr('finance.maple_bosses.current_week', lambda: week)
     path = '/maple-bosses'
     assert client.get(path).status_code == 200
-    assert client.get('/api/v1' + path).json['data'] == {'week': week, 'items': []}
+    view = client.get('/api/v1' + path).json['data']
+    assert view['week'] == week and view['items'] == []
     created = send(path, {'name': '카오스 벨룸'})
     assert created.status_code == 201
     boss = created.json['data']
@@ -677,3 +678,45 @@ def test_maple_boss_checklist_tracks_completion_by_week(client, send, monkeypatc
     week = '2026-12-17'
     assert client.get('/api/v1' + path).json['data']['items'] == [boss]
     assert send(path, {'id': boss['id'], 'week': '2026-12-10', 'cleared': False}, 'PATCH').status_code == 409
+
+
+def test_weekly_boss_catalog_and_limits_are_enforced_per_character_and_difficulty(client, send, monkeypatch):
+    week = '2026-12-10'
+    monkeypatch.setattr('finance.api.current_week', lambda: week)
+    monkeypatch.setattr('finance.maple_bosses.current_week', lambda: week)
+    path = '/maple-bosses'
+
+    def get():
+        return client.get('/api/v1' + path).json['data']
+
+    def check(character, boss_id, cleared=True):
+        return send(path, {'id': boss_id, 'week': week, 'cleared': cleared, 'character': character}, 'PATCH')
+
+    view = get()
+    assert [row['name'] for row in view['characters']] == [
+        '캡틴', '레테', '라라', '불독', '신궁', '블래스터', '플레임위자드', '나이트로드', '엔젤릭버스터',
+    ]
+    assert [row['name'] for row in view['bosses']] == [
+        '자쿰', '매그너스', '파풀라투스', '블러디퀸', '피에르', '반반', '벨룸', '스우', '데미안',
+        '가디언엔젤슬라임', '루시드', '윌', '더스크', '진힐라', '듄켈', '세렌', '칼로스', '대적자',
+    ]
+    first_six = view['characters'][:6]
+    for row in first_six:
+        assert check(row['id'], 'lotus-hard').status_code == 200
+    assert get()['server_counts']['lotus-hard'] == 6
+    assert check('flame-wizard', 'lotus-hard').json['error']['code'] == 'maple_server_limit'
+    assert check('flame-wizard', 'lotus-normal').status_code == 200
+    assert check('captain', 'lotus-normal').json['error']['code'] == 'maple_boss_duplicate'
+    assert check('captain', 'lotus-hard', False).status_code == 200
+    assert check('night-lord', 'lotus-hard').status_code == 200
+
+    for boss in view['bosses'][:12]:
+        assert check('angelic-buster', boss['variants'][0]['id']).status_code == 200
+    assert check('angelic-buster', 'gloom-normal').json['error']['code'] == 'maple_character_limit'
+    assert check('angelic-buster', 'zakum', False).status_code == 200
+    assert check('angelic-buster', 'gloom-normal').status_code == 200
+
+    week = '2026-12-17'
+    fresh = get()
+    assert fresh['server_counts'] == {}
+    assert all(not row['cleared'] for row in fresh['characters'])

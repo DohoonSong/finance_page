@@ -1127,14 +1127,14 @@ function mapleBossPanel(view) {
  const character=view.characters.find(row=>row.id===mapleCharacter) || view.characters[0];
  const completed=new Set(character.cleared);
  const planned=new Set(character.plan);
- const characterRows=[
+ const characterGroups=[
   ['captain','lete'],
   ['lara','fire-poison'],
   ['marksman','blaster','flame-wizard'],
  ];
- const controls=[...characterRows.map(ids=>ids.map(id=>view.characters.find(row=>row.id===id)).filter(Boolean)),
-  view.characters.filter(row=>!characterRows.some(ids=>ids.includes(row.id)))].filter(rows=>rows.length)
-  .map(rows=>`<div class="maple-character-row">${rows.map(row=>`<button type="button" data-maple-character="${esc(row.id)}"
+ const controls=[...characterGroups.map(ids=>ids.map(id=>view.characters.find(row=>row.id===id)).filter(Boolean)),
+  view.characters.filter(row=>!characterGroups.some(ids=>ids.includes(row.id)))].filter(rows=>rows.length)
+  .map(rows=>`<div class="maple-character-group">${rows.map(row=>`<button type="button" data-maple-character="${esc(row.id)}"
    aria-pressed="${row.id===character.id}">${esc(row.name)} <small>${row.cleared.filter(id=>row.plan.includes(id)).length}/${row.plan.length}</small></button>`).join('')}</div>`).join('');
  const variants=new Map(view.bosses.flatMap(boss=>boss.variants.map(variant=>[variant.id,{...variant,name:boss.name}])));
  const bossPoints=ids=>[...ids].reduce((total,id)=>total+variants.get(id).boss_points,0);

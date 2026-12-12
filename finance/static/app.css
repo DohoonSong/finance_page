@@ -307,8 +307,9 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
 
 .tax-input-edit { margin-top: .3rem; padding: .25rem .5rem; font-size: .75rem; }
 
-.maple-characters { display: grid; gap: .5rem; margin-bottom: 1.2rem; }
-.maple-character-row { display: flex; flex-wrap: wrap; gap: .5rem; }
+.maple-characters { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .6rem; margin-bottom: 1.2rem; }
+.maple-character-group { display: flex; flex-wrap: wrap; gap: .35rem; }
+.maple-character-group + .maple-character-group { border-inline-start: 1px solid var(--line); padding-inline-start: .6rem; }
 .maple-characters button { padding: .5rem .65rem; }
 .maple-characters button[aria-pressed="true"] { background: var(--soft); border-color: var(--accent); }
 .maple-checklist { padding: 0; margin: 0; list-style: none; }

@@ -1141,7 +1141,7 @@ function mapleBossPanel(view) {
  const pointsLabel=`보스 포인트 ${bossPoints(completed)} (${bossPoints(planned)})`;
  const crystal=view.crystal_prices;
  const prices=crystal?.prices || {};
- const meso=value=>`${value.toLocaleString('ko-KR')} 메소`;
+ const meso=value=>`${(value/100_000_000).toFixed(2)}억`;
  const crystalTotal=ids=>[...ids].every(id=>prices[id]!=null)
   ?meso([...ids].reduce((total,id)=>total+prices[id],0)):'일부 가격 미등록';
  const completedBosses=new Set(character.cleared.map(id=>variants.get(id).name));

@@ -1139,6 +1139,8 @@ function mapleBossPanel(view) {
  const variants=new Map(view.bosses.flatMap(boss=>boss.variants.map(variant=>[variant.id,{...variant,name:boss.name}])));
  const bossPoints=ids=>[...ids].reduce((total,id)=>total+variants.get(id).boss_points,0);
  const pointsLabel=`보스 포인트 ${bossPoints(completed)} (${bossPoints(planned)})`;
+ const weeklyPoints=ids=>Math.min(10,Math.floor(bossPoints(ids)/80));
+ const totalWeeklyPoints=field=>view.characters.reduce((total,row)=>total+weeklyPoints(row[field]),0);
  const crystal=view.crystal_prices;
  const prices=crystal?.prices || {};
  const meso=value=>`${(value/100_000_000).toFixed(2)}억`;
@@ -1175,9 +1177,12 @@ function mapleBossPanel(view) {
    <span id="maple-pending-count" class="caption" role="status">${maplePendingCount()?`저장 전 변경 ${maplePendingCount()}건`:''}</span>`:''}</div>`:'';
  const content=`<div class="maple-characters" role="group" aria-label="캐릭터 선택">${controls}</div>
   ${saveControls}
+  <p class="maple-boss-points"><strong>전체 길드 주간 포인트 ${totalWeeklyPoints('cleared')} (${totalWeeklyPoints('plan')})</strong>
+   <span class="caption">완료 (총 예상) · 캐릭터별 보스 포인트 80점당 1점, 최대 10점</span></p>
   <div class="maple-plan-heading"><h3>${esc(character.name)} · ${character.plan.filter(id=>completed.has(id)).length}/${planned.size} 완료</h3>
    ${writable && !maplePlanEditing?'<button type="button" data-maple-plan="edit">주간 목록 수정</button>':''}</div>
-  <p class="maple-boss-points"><strong>${pointsLabel}</strong> <span class="caption">완료 (총 예상)</span></p>
+  <p class="maple-boss-points"><strong>${pointsLabel}</strong> · <strong>길드 주간 포인트 ${weeklyPoints(completed)} (${weeklyPoints(planned)})</strong>
+   <span class="caption">완료 (총 예상)</span></p>
   ${crystal?`<p class="maple-boss-points"><strong>결정석 ${crystalTotal(completed)} (${crystalTotal(planned)})</strong>
    <span class="caption">획득 (총 예상) · 1인 클리어 · <a href="${esc(crystal.source_url)}" target="_blank" rel="noopener noreferrer">${esc(crystal.as_of)} 기준</a></span></p>`:''}
   ${maplePlanEditing?editForm:rows?`<ul class="maple-checklist">${rows}</ul>`:'<p class="section-note">저장한 주간 보스가 없습니다.</p>'}`;

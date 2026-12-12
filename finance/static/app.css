@@ -340,3 +340,6 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
 
 .panel-title-with-detail { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .65rem; }
 .panel-title-with-detail strong { color: var(--accent); }
+
+.maple-hunting { width: fit-content; margin: .5rem 0; }
+.maple-hunting input { width: 6rem; }

@@ -829,13 +829,13 @@ def test_maple_guild_activity_is_saved_with_weekly_checks(client, send, monkeypa
     def activity():
         return client.get('/api/v1' + path).json['data']['guild_activity']
 
-    assert activity() == {'flagged': [], 'sewer_points': 19}
+    assert activity() == {'flagged': [], 'sewer_points': 19, 'hunting_points': {}}
     boss = {'character': 'captain', 'id': 'lotus-hard', 'cleared': True}
     result = send(path, {'week': week, 'changes': [boss], 'monthly_count': 1,
-                         'guild': {'flags': {'captain': True}, 'sewer_points': 21}}, 'PATCH')
+                         'guild': {'flags': {'captain': True}, 'sewer_points': 21, 'hunting_points': {'captain': 12}}}, 'PATCH')
     assert result.status_code == 200
-    assert activity() == {'flagged': ['captain'], 'sewer_points': 21}
+    assert activity() == {'flagged': ['captain'], 'sewer_points': 21, 'hunting_points': {'captain': 12}}
     assert send(path, {'week': week, 'guild': {'flags': {'lete': True}}}, 'PATCH').status_code == 200
-    assert activity() == {'flagged': ['captain', 'lete'], 'sewer_points': 21}
+    assert activity() == {'flagged': ['captain', 'lete'], 'sewer_points': 21, 'hunting_points': {'captain': 12}}
     week = '2026-12-17'
-    assert activity() == {'flagged': [], 'sewer_points': 19}
+    assert activity() == {'flagged': [], 'sewer_points': 19, 'hunting_points': {}}

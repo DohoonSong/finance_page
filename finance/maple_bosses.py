@@ -162,9 +162,10 @@ def guild_activity(data, week):
     key = f'{WEEK_PREFIX}{week}/guild-activity'
     value = next((row['value'] for row in data['settings'] if row['key'] == key), None)
     if value is None:
-        return {'flagged': [], 'sewer_points': DEFAULT_SEWER_POINTS}
+        return {'flagged': [], 'sewer_points': DEFAULT_SEWER_POINTS, 'hunting_points': {}}
     try:
-        return json.loads(value)
+        activity = json.loads(value)
+        return {**activity, 'hunting_points': activity.get('hunting_points', {})}
     except (TypeError, ValueError) as exc:
         raise AppError('길드 주간 활동 기록의 형식을 확인하세요.', 503) from exc
 
@@ -191,12 +192,17 @@ def set_weekly_boss_batch(repo, request_id, week, changes, monthly_count=None, g
     if monthly_count is not None and (type(monthly_count) is not int or not 0 <= monthly_count <= SERVER_WEEK_LIMIT):
         raise AppError('이번 주에 잡은 월간 보스 수를 0~90 사이 정수로 입력하세요.', 422)
     if guild is not None:
-        if not isinstance(guild, dict) or not guild or set(guild) - {'flags', 'sewer_points'}:
+        if not isinstance(guild, dict) or not guild or set(guild) - {'flags', 'sewer_points', 'hunting_points'}:
             raise AppError('길드 주간 활동 입력을 확인하세요.', 422)
         flags = guild.get('flags', {})
         if not isinstance(flags, dict) or any(key not in CHARACTERS or type(value) is not bool
                                              for key, value in flags.items()):
             raise AppError('플래그 레이스 참여 캐릭터를 확인하세요.', 422)
+        hunting = guild.get('hunting_points', {})
+        if not isinstance(hunting, dict) or any(
+                key not in CHARACTERS or type(value) is not int or not 0 <= value <= 2**53 - 1
+                for key, value in hunting.items()):
+            raise AppError('캐릭터별 사냥 주간포인트를 0 이상의 정수로 입력하세요.', 422)
         if 'sewer_points' in guild and (type(guild['sewer_points']) is not int
                                       or not 0 <= guild['sewer_points'] <= 2**53 - 1):
             raise AppError('지하 수로 스킬 포인트를 0 이상의 정수로 입력하세요.', 422)
@@ -262,7 +268,10 @@ def set_weekly_boss_batch(repo, request_id, week, changes, monthly_count=None, g
                 (flagged.add if participated else flagged.discard)(character)
             if len(flagged) > FLAG_LIMIT:
                 raise AppError('플래그 레이스 참여는 최대 10명까지 저장할 수 있습니다.', 409)
-            activity = {'flagged': sorted(flagged), 'sewer_points': guild.get('sewer_points', previous['sewer_points'])}
+            activity = {
+                'flagged': sorted(flagged), 'sewer_points': guild.get('sewer_points', previous['sewer_points']),
+                'hunting_points': {**previous['hunting_points'], **hunting},
+            }
             if activity != previous:
                 key = f'{WEEK_PREFIX}{week}/guild-activity'
                 writes.append(setting_update(raw, key, json.dumps(activity), rows.get(key, next_row)))

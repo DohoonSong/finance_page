@@ -1096,8 +1096,27 @@ const mapleDraft=new Map();
 let mapleMonthlyDraft=null;
 let mapleSewerDraft=null;
 const mapleFlagDraft=new Map();
+const mapleHuntDraft=new Map();
+function mapleHuntValue(view,id) {
+ const raw=mapleHuntDraft.get(id) ?? view.guild_activity.hunting_points?.[id] ?? 0;
+ const value=Number(raw);
+ return raw!=='' && Number.isSafeInteger(value) && value>=0?value:null;
+}
+function mapleHuntValid(view) {
+ return [...mapleHuntDraft.keys()].every(id=>mapleHuntValue(view,id)!==null);
+}
+function mapleMissionTotals(view) {
+ const points=new Map(view.bosses.flatMap(boss=>boss.variants.map(variant=>[variant.id,variant.boss_points])));
+ const byCharacter=new Map(view.characters.map(row=>{
+  const hunting=mapleHuntValue(view,row.id) ?? 0;
+  const forIds=ids=>Math.min(10,Math.floor(ids.reduce((sum,id)=>sum+points.get(id),0)/80)+hunting);
+  return [row.id,{cleared:forIds(row.cleared),plan:forIds(row.plan)}];
+ }));
+ const total=field=>[...byCharacter.values()].reduce((sum,row)=>sum+row[field],0);
+ return {byCharacter,total};
+}
 function maplePendingCount() {
- return mapleDraft.size+mapleFlagDraft.size+Number(mapleMonthlyDraft!==null)+Number(mapleSewerDraft!==null);
+ return mapleDraft.size+mapleFlagDraft.size+mapleHuntDraft.size+Number(mapleMonthlyDraft!==null)+Number(mapleSewerDraft!==null);
 }
 function mapleSewerValue(view) {
  const points=mapleSewerDraft===null?view.guild_activity.sewer_points:Number(mapleSewerDraft);
@@ -1106,6 +1125,7 @@ function mapleSewerValue(view) {
 function discardMapleDraft() {
  mapleDraft.clear();
  mapleFlagDraft.clear();
+ mapleHuntDraft.clear();
  mapleMonthlyDraft=null;
  mapleSewerDraft=null;
 }
@@ -1153,15 +1173,16 @@ function mapleBossPanel(view) {
  const variants=new Map(view.bosses.flatMap(boss=>boss.variants.map(variant=>[variant.id,{...variant,name:boss.name}])));
  const bossPoints=ids=>[...ids].reduce((total,id)=>total+variants.get(id).boss_points,0);
  const pointsLabel=`보스 포인트 ${bossPoints(completed)} (${bossPoints(planned)})`;
- const weeklyPoints=ids=>Math.min(10,Math.floor(bossPoints(ids)/80));
+ const mission=mapleMissionTotals(view);
+ const characterMission=mission.byCharacter.get(character.id);
  const totalBossPoints=field=>bossPoints(view.characters.flatMap(row=>row[field]));
- const totalWeeklyPoints=field=>view.characters.reduce((total,row)=>total+weeklyPoints(row[field]),0);
+
  const flags=new Set(view.guild_activity.flagged);
  for (const [id,participated] of mapleFlagDraft) {
   if (participated) flags.add(id);
   else flags.delete(id);
  }
- const missionSkill=Math.floor(totalWeeklyPoints('cleared')/20);
+ const missionSkill=Math.floor(mission.total('cleared')/20);
  const skillBase=flags.size+missionSkill;
  const sewer=mapleSewerValue(view);
  const crystal=view.crystal_prices;
@@ -1200,19 +1221,19 @@ function mapleBossPanel(view) {
   <strong id="maple-weekly-total">${mapleTotalLabel(view)}</strong>
   ${writable?`<label>이번 주 월간 보스 수<input id="maple-monthly-count" type="number" min="0" max="${view.weekly_limit}"
    step="1" value="${esc(mapleMonthlyDraft ?? view.monthly_count)}"></label>
-   <button type="button" class="primary" data-maple-save ${!maplePendingCount() || mapleMonthlyValue(view)===null || sewer===null?'disabled':''}>저장</button>
+   <button type="button" class="primary" data-maple-save ${!maplePendingCount() || mapleMonthlyValue(view)===null || sewer===null || !mapleHuntValid(view)?'disabled':''}>저장</button>
    <button type="button" data-maple-discard ${maplePendingCount()?'':'hidden'}>변경 취소</button>
    <span id="maple-pending-count" class="caption" role="status">${maplePendingCount()?`저장 전 변경 ${maplePendingCount()}건`:''}</span>`:''}</div>`:'';
  const content=`<div class="maple-characters" role="group" aria-label="캐릭터 선택">${controls}</div>
   ${saveControls}
   <p class="maple-boss-points"><strong>1인 길드 합계</strong> ·
    보스 포인트 ${totalBossPoints('cleared')} (${totalBossPoints('plan')}) ·
-   <strong>주간미션 포인트 ${totalWeeklyPoints('cleared')} (${totalWeeklyPoints('plan')})</strong>
-   <span class="caption">완료 (총 예상) · 캐릭터별 보스 포인트 80점당 1점, 최대 10점</span></p>
+   <strong>주간미션 포인트 <span id="maple-guild-mission">${mission.total('cleared')} (${mission.total('plan')})</span></strong>
+   <span class="caption">완료 (총 예상) · 보스 포인트 80점당 1점 + 사냥 포인트, 캐릭터별 최대 10점</span></p>
   <div class="maple-save-controls" aria-label="주간 길드 스킬 포인트">
-   <strong>주간 길드 스킬 포인트 <output id="maple-skill-total" data-base="${skillBase}">${sewer===null?'—':skillBase+sewer}</output>점</strong>
+   <strong>주간 길드 스킬 포인트 <output id="maple-skill-total" data-base="${skillBase}" data-flags="${flags.size}">${sewer===null?'—':skillBase+sewer}</output>점</strong>
    <span>플래그 레이스 ${flags.size}점 (${flags.size}/${view.flag_limit}명)</span>
-   <span>길드 주간미션 ${missionSkill}점</span>
+   <span>길드 주간미션 <span id="maple-mission-skill">${missionSkill}</span>점</span>
    ${writable && !maplePlanEditing?`<label>지하 수로 스킬 포인트<input id="maple-sewer-points" type="number" min="0" step="1"
     value="${esc(mapleSewerDraft ?? view.guild_activity.sewer_points)}"></label>`:`<span>지하 수로 ${sewer ?? '—'}점</span>`}
   </div>
@@ -1221,7 +1242,9 @@ function mapleBossPanel(view) {
   ${!maplePlanEditing?`<label class="maple-difficulty"><input type="checkbox" data-maple-flag
     ${flags.has(character.id)?'checked':''} ${!writable || (!flags.has(character.id) && flags.size>=view.flag_limit)?'disabled':''}>
     플래그 레이스 참여</label>`:''}
-  <p class="maple-boss-points"><strong>${pointsLabel}</strong> · <strong>길드 주간 포인트 ${weeklyPoints(completed)} (${weeklyPoints(planned)})</strong>
+  ${writable && !maplePlanEditing?`<label class="maple-hunting">사냥 주간포인트<input id="maple-hunting-points" type="number" min="0" step="1"
+   data-character="${esc(character.id)}" value="${esc(mapleHuntDraft.get(character.id) ?? mapleHuntValue(view,character.id))}"></label>`:''}
+  <p class="maple-boss-points"><strong>${pointsLabel}</strong> · <strong>길드 주간 포인트 <span id="maple-character-mission">${characterMission.cleared} (${characterMission.plan})</span></strong>
    <span class="caption">완료 (총 예상)</span></p>
   ${crystal?`<p class="maple-boss-points"><strong>결정석 ${crystalTotal(completed)} (${crystalTotal(planned)})</strong>
    <span class="caption">획득 (총 예상) · 1인 클리어 · <a href="${esc(crystal.source_url)}" target="_blank" rel="noopener noreferrer">${esc(crystal.as_of)} 기준</a></span></p>`:''}
@@ -2035,12 +2058,14 @@ async function saveMapleChecks(button) {
  if (mapleSaving || !maplePendingCount() || workspace.hasAttribute('aria-busy')) return;
  const monthly=mapleMonthlyValue(mapleView);
  const sewer=mapleSewerValue(mapleView);
- if (monthly===null || sewer===null) return;
+ if (monthly===null || sewer===null || !mapleHuntValid(mapleView)) return;
  const payload={week:mapleView.week,changes:[...mapleDraft.values()]};
  if (mapleMonthlyDraft!==null) payload.monthly_count=monthly;
- if (mapleFlagDraft.size || mapleSewerDraft!==null) {
+ if (mapleFlagDraft.size || mapleSewerDraft!==null || mapleHuntDraft.size) {
   payload.guild={flags:Object.fromEntries(mapleFlagDraft)};
   if (mapleSewerDraft!==null) payload.guild.sewer_points=sewer;
+  if (mapleHuntDraft.size) payload.guild.hunting_points=Object.fromEntries(
+   [...mapleHuntDraft.keys()].map(id=>[id,mapleHuntValue(mapleView,id)]));
  }
  mapleSaving=true;
  button.disabled=true;
@@ -2065,10 +2090,25 @@ workspace.addEventListener('input',e=>{
   const total=$('#maple-skill-total',workspace);
   const sewer=mapleSewerValue(mapleView);
   total.textContent=sewer===null?'—':Number(total.dataset.base)+sewer;
+ } else if (id==='maple-hunting-points') {
+  const character=e.target.dataset.character;
+  const stored=mapleView.guild_activity.hunting_points?.[character] ?? 0;
+  if (value!=='' && Number(value)===stored) mapleHuntDraft.delete(character);
+  else mapleHuntDraft.set(character,value);
+  const mission=mapleMissionTotals(mapleDraftView(mapleView));
+  const points=mission.byCharacter.get(character);
+  $('#maple-character-mission',workspace).textContent=`${points.cleared} (${points.plan})`;
+  $('#maple-guild-mission',workspace).textContent=`${mission.total('cleared')} (${mission.total('plan')})`;
+  const skill=Math.floor(mission.total('cleared')/20);
+  $('#maple-mission-skill',workspace).textContent=skill;
+  const total=$('#maple-skill-total',workspace);
+  total.dataset.base=Number(total.dataset.flags)+skill;
+  const sewer=mapleSewerValue(mapleView);
+  total.textContent=sewer===null?'—':Number(total.dataset.base)+sewer;
  } else return;
  const pending=maplePendingCount();
  $('[data-maple-save]',workspace).disabled=mapleSaving || !pending ||
-  mapleMonthlyValue(mapleView)===null || mapleSewerValue(mapleView)===null;
+  mapleMonthlyValue(mapleView)===null || mapleSewerValue(mapleView)===null || !mapleHuntValid(mapleView);
  $('[data-maple-discard]',workspace).hidden=!pending;
  $('#maple-weekly-total',workspace).textContent=mapleTotalLabel(mapleDraftView(mapleView));
  $('#maple-pending-count',workspace).textContent=pending?`저장 전 변경 ${pending}건`:'';

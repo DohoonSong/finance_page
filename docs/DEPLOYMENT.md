@@ -106,3 +106,11 @@ NEXON_MAPLE_CHARACTERS='{"captain":"캡틴_실제닉네임","lete":"레테_실�
 ```
 
 캐릭터별 보스 체크 아래에서 **Nexon에서 조회**를 누르면 최근 공개된 장비와 스탯을 불러옵니다. PythonAnywhere에서 `open.api.nexon.com`에 연결할 수 있어야 합니다. [Nexon Open API 메이플스토리 문서](https://openapi.nexon.com/game/maplestory/)
+
+무료 계정의 외부 연결 허용 여부는 PythonAnywhere Bash에서 키 없이 확인할 수 있습니다.
+
+```bash
+curl --max-time 10 -sS -o /dev/null -w 'HTTP %{http_code}\n' 'https://open.api.nexon.com/maplestory/v1/id'
+```
+
+키 없이 Nexon에 도달하면 보통 HTTP 400 응답이 나옵니다. 프록시 차단이나 연결 실패가 나타나면 PythonAnywhere의 외부 API 연결 권한을 확인합니다. 앱 오류 로그에는 요청 ID, 조회 단계, HTTP 상태와 공식 오류 코드만 남습니다.

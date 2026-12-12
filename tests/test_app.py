@@ -868,3 +868,24 @@ def test_maple_character_profile_queries_nexon_without_returning_credentials(app
                and call.kwargs['allow_redirects'] is False for call in requests_get.call_args_list)
     assert client.get('/api/v1/maple-bosses/profile/lete').status_code == 503
     assert requests_get.call_count == 4
+
+
+@pytest.mark.parametrize(('upstream_status', 'upstream_code', 'expected'), [
+    (400, 'OPENAPI00005', 'maple_api_key'),
+    (400, 'OPENAPI00009', 'maple_api_unavailable'),
+    (403, 'OPENAPI00002', 'maple_api_permission'),
+    (403, None, 'maple_api_proxy'),
+])
+def test_maple_profile_distinguishes_safe_upstream_errors(app, client, monkeypatch, caplog,
+                                                        upstream_status, upstream_code, expected):
+    from unittest.mock import Mock
+
+    app.config.update(NEXON_API_KEY='secret-for-test', NEXON_MAPLE_CHARACTERS='{"captain":"private-nickname"}')
+    response = Mock(status_code=upstream_status,
+                    **{'json.return_value': {'error': {'name': upstream_code, 'message': 'raw-provider-details'}}})
+    monkeypatch.setattr('finance.maple_profile.requests.get', Mock(return_value=response))
+    result = client.get('/api/v1/maple-bosses/profile/captain')
+    assert result.json['error']['code'] == expected
+    assert result.json['request_id'] in caplog.text
+    for private in ('secret-for-test', 'private-nickname', 'raw-provider-details'):
+        assert private not in caplog.text and private not in result.text

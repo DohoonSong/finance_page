@@ -321,6 +321,7 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
 .maple-save-controls input { width: 5.5rem; }
 .maple-plan-heading { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }
 .maple-plan-heading h3 { margin: 0; }
+.maple-boss-points { margin: .5rem 0 .75rem; }
 .maple-plan-heading button { padding: .45rem .7rem; }
 .maple-plan-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .65rem; }
 .maple-difficulty { display: flex; align-items: center; gap: .3rem; cursor: pointer; min-height: 1.8rem; }

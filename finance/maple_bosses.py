@@ -16,21 +16,34 @@ CHARACTERS = {
     'blaster': '블래스터', 'flame-wizard': '플레임위자드', 'night-lord': '나이트로드',
     'angelic-buster': '엔젤릭버스터',
 }
+GUILD_POINTS_SOURCE = 'https://maplestory.nexon.com/Guide/N23GameInformation/Articles/391'
 BOSS_CATALOG = (
-    ('zakum', '자쿰', ()), ('magnus', '매그너스', ()), ('papulatus', '파풀라투스', ()),
-    ('crimson-queen', '블러디퀸', ()), ('von-bon', '반반', ()), ('pierre', '피에르', ()), ('vellum', '벨룸', ()),
-    ('lotus', '스우', ('노말', '하드')), ('damien', '데미안', ('노말', '하드')),
-    ('slime', '가디언엔젤슬라임', ('노말', '카오스')), ('lucid', '루시드', ('이지', '노말', '하드')),
-    ('will', '윌', ('이지', '노말', '하드')), ('gloom', '더스크', ('노말', '카오스')),
-    ('verus-hilla', '진힐라', ('노말', '하드')), ('darknell', '듄켈', ('노말', '하드')),
-    ('seren', '세렌', ('노말', '하드')), ('kalos', '칼로스', ('이지', '노말')),
-    ('adversary', '대적자', ('이지', '노말')),
+    ('zakum', '자쿰', (('카오스', 10),)),
+    ('magnus', '매그너스', (('하드', 20),)),
+    ('papulatus', '파풀라투스', (('카오스', 30),)),
+    ('crimson-queen', '블러디퀸', (('카오스', 10),)),
+    ('von-bon', '반반', (('카오스', 10),)),
+    ('pierre', '피에르', (('카오스', 10),)),
+    ('vellum', '벨룸', (('카오스', 20),)),
+    ('lotus', '스우', (('노말', 30), ('하드', 60))),
+    ('damien', '데미안', (('노말', 30), ('하드', 60))),
+    ('slime', '가디언엔젤슬라임', (('노말', 30), ('카오스', 65))),
+    ('lucid', '루시드', (('이지', 30), ('노말', 40), ('하드', 60))),
+    ('will', '윌', (('이지', 30), ('노말', 40), ('하드', 60))),
+    ('gloom', '더스크', (('노말', 40), ('카오스', 70))),
+    ('verus-hilla', '진힐라', (('노말', 60), ('하드', 70))),
+    ('darknell', '듄켈', (('노말', 40), ('하드', 70))),
+    ('seren', '세렌', (('노말', 70), ('하드', 80))),
+    ('kalos', '칼로스', (('이지', 80), ('노말', 80))),
+    ('adversary', '대적자', (('이지', 80), ('노말', 80))),
 )
 DIFFICULTY_IDS = {'이지': 'easy', '노말': 'normal', '하드': 'hard', '카오스': 'chaos'}
 BOSSES = tuple(
     {'name': name, 'variants': [
-        {'id': f'{boss_id}-{DIFFICULTY_IDS[mode]}', 'difficulty': mode} for mode in modes
-    ] if modes else [{'id': boss_id, 'difficulty': '카오스' if boss_id == 'papulatus' else ''}]}
+        {'id': boss_id if len(modes) == 1 else f'{boss_id}-{DIFFICULTY_IDS[mode]}',
+         'difficulty': mode, 'boss_points': points}
+        for mode, points in modes
+    ]}
     for boss_id, name, modes in BOSS_CATALOG
 )
 BOSS_BY_VARIANT = {variant['id']: index for index, boss in enumerate(BOSSES) for variant in boss['variants']}
@@ -125,7 +138,7 @@ def weekly_checklist(data, week):
     counts = Counter(variant for variants in cleared.values() for variant in variants)
     monthly = monthly_boss_count(data, week)
     return {
-        **checklist(data, week), 'bosses': BOSSES,
+        **checklist(data, week), 'bosses': BOSSES, 'guild_points_source': GUILD_POINTS_SOURCE,
         'characters': [{'id': character, 'name': name, 'plan': plans[character], 'cleared': sorted(cleared[character])}
                        for character, name in CHARACTERS.items()],
         'server_counts': counts, 'character_limit': CHARACTER_LIMIT, 'server_limit': SERVER_LIMIT,

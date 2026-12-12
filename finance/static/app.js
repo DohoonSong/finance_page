@@ -1137,9 +1137,11 @@ function mapleBossPanel(view) {
   .map(rows=>`<div class="maple-character-row">${rows.map(row=>`<button type="button" data-maple-character="${esc(row.id)}"
    aria-pressed="${row.id===character.id}">${esc(row.name)} <small>${row.cleared.filter(id=>row.plan.includes(id)).length}/${row.plan.length}</small></button>`).join('')}</div>`).join('');
  const variants=new Map(view.bosses.flatMap(boss=>boss.variants.map(variant=>[variant.id,{...variant,name:boss.name}])));
+ const bossPoints=ids=>[...ids].reduce((total,id)=>total+variants.get(id).boss_points,0);
+ const pointsLabel=`보스 포인트 ${bossPoints(completed)} (${bossPoints(planned)})`;
  const completedBosses=new Set(character.cleared.map(id=>variants.get(id).name));
  const rows=[...variants.keys()].filter(id=>planned.has(id) || completed.has(id)).map(id=>{
-  const {name,difficulty}=variants.get(id);
+  const {name,difficulty,boss_points}=variants.get(id);
   const checked=completed.has(id);
   const count=view.server_counts[id] ?? 0;
   const full=count>=view.server_limit;
@@ -1149,14 +1151,14 @@ function mapleBossPanel(view) {
     <input type="checkbox" data-maple-boss="${esc(id)}" aria-label="${esc(character.name+' '+label+' 보상 완료')}"
      ${checked?'checked':''} ${!writable || blocked?'disabled':''}>
     <strong>${esc(label)}</strong></label>
-    <small>서버 ${count}/${view.server_limit}${full?' · 한도 도달':''}${planned.has(id)?'':' · 이번 주에 이미 완료'}</small></li>`;
+    <small>${boss_points}점 · 서버 ${count}/${view.server_limit}${full?' · 한도 도달':''}${planned.has(id)?'':' · 이번 주에 이미 완료'}</small></li>`;
  }).join('');
  const editForm=`<form id="maple-plan-form">
   <p class="section-note"><output id="maple-plan-count">${planned.size}</output>/${view.character_limit}마리 선택</p>
   <div class="maple-plan-fields">${view.bosses.map(boss=>`<label>${esc(boss.name)}<select name="boss">
    <option value="">미선택</option>
    ${boss.variants.map(variant=>`<option value="${esc(variant.id)}" ${planned.has(variant.id)?'selected':''}>
-    ${esc(variant.difficulty || '주간')}</option>`).join('')}</select></label>`).join('')}</div>
+    ${esc(variant.difficulty)} · ${variant.boss_points}점</option>`).join('')}</select></label>`).join('')}</div>
   <div class="dialog-actions"><button type="button" data-maple-plan="cancel">취소</button>
    <button type="submit" class="primary">목록 저장</button></div></form>`;
  const saveControls=!maplePlanEditing?`<div class="maple-save-controls">
@@ -1170,8 +1172,10 @@ function mapleBossPanel(view) {
   ${saveControls}
   <div class="maple-plan-heading"><h3>${esc(character.name)} · ${character.plan.filter(id=>completed.has(id)).length}/${planned.size} 완료</h3>
    ${writable && !maplePlanEditing?'<button type="button" data-maple-plan="edit">주간 목록 수정</button>':''}</div>
+  <p class="maple-boss-points"><strong>${pointsLabel}</strong> <span class="caption">완료 (총 예상)</span></p>
   ${maplePlanEditing?editForm:rows?`<ul class="maple-checklist">${rows}</ul>`:'<p class="section-note">저장한 주간 보스가 없습니다.</p>'}`;
- return panel('이번 주 보스 체크',content,'',
+ return panel('이번 주 보스 체크',content,
+  `<a href="${esc(view.guild_points_source)}" target="_blank" rel="noopener noreferrer">길드 주간미션 기준</a>`,
   `${view.week} 시작 · 매주 목요일 0시(한국 시간) · 캐릭터당 ${view.character_limit}마리 · 동일 보스·난이도 서버 보상 ${view.server_limit}회`);
 }
 async function render(focusFilter=null) {

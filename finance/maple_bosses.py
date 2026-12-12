@@ -132,13 +132,35 @@ def monthly_boss_count(data, week):
         raise AppError('월간 보스의 주간 집계값을 확인하세요.', 503) from exc
 
 
+def crystal_price_table(data):
+    key = MAPLE_BOSS_PREFIX + 'crystal_prices'
+    value = next((row['value'] for row in data['settings'] if row['key'] == key), None)
+    if value is None:
+        return None
+    try:
+        snapshot = json.loads(value)
+        if not isinstance(snapshot, dict):
+            raise ValueError('invalid crystal price record')
+        as_of, source, prices = snapshot['as_of'], snapshot['source_url'], snapshot['prices']
+        if not isinstance(as_of, str) or datetime.strptime(as_of, '%Y-%m-%d').date().isoformat() != as_of:
+            raise ValueError('invalid price date')
+        if not isinstance(source, str) or not source.startswith('https://') or not isinstance(prices, dict):
+            raise ValueError('invalid crystal price source')
+        if any(type(price) is not int or not 0 < price <= 9_000_000_000_000 for price in prices.values()):
+            raise ValueError('invalid crystal prices')
+        return {'as_of': as_of, 'source_url': source,
+                'prices': {boss_id: prices[boss_id] for boss_id in BOSS_BY_VARIANT if boss_id in prices}}
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
 def weekly_checklist(data, week):
     cleared = weekly_clears(data, week)
     plans = character_plans(data)
     counts = Counter(variant for variants in cleared.values() for variant in variants)
     monthly = monthly_boss_count(data, week)
     return {
-        **checklist(data, week), 'bosses': BOSSES, 'guild_points_source': GUILD_POINTS_SOURCE,
+        **checklist(data, week), 'bosses': BOSSES, 'guild_points_source': GUILD_POINTS_SOURCE, 'crystal_prices': crystal_price_table(data),
         'characters': [{'id': character, 'name': name, 'plan': plans[character], 'cleared': sorted(cleared[character])}
                        for character, name in CHARACTERS.items()],
         'server_counts': counts, 'character_limit': CHARACTER_LIMIT, 'server_limit': SERVER_LIMIT,

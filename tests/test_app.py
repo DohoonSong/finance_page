@@ -805,3 +805,16 @@ def test_maple_boss_weekly_limit_combines_monthly_count_and_rejects_entire_batch
     assert send(path, {'week': week, 'monthly_count': 87}, 'PATCH').json['data']['weekly_total'] == 89
     week = '2026-12-17'
     assert client.get('/api/v1' + path).json['data']['weekly_total'] == 0
+
+
+def test_maple_boss_crystal_prices_are_loaded_from_database_settings(client, backend):
+    import json
+
+    prices = {'as_of': '2026-12-08', 'source_url': 'https://example.com/crystals',
+              'prices': {'lotus-hard': 48_900_000}}
+    backend.cells['settings'].append([
+        'maple_boss/crystal_prices', json.dumps(prices), 'string', '', '',
+    ])
+    response = client.get('/api/v1/maple-bosses')
+    assert response.json['data']['crystal_prices'] == prices
+    assert 'maple_boss/crystal_prices' not in client.get('/api/v1/settings').text

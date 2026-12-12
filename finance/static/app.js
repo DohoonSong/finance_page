@@ -1139,6 +1139,11 @@ function mapleBossPanel(view) {
  const variants=new Map(view.bosses.flatMap(boss=>boss.variants.map(variant=>[variant.id,{...variant,name:boss.name}])));
  const bossPoints=ids=>[...ids].reduce((total,id)=>total+variants.get(id).boss_points,0);
  const pointsLabel=`보스 포인트 ${bossPoints(completed)} (${bossPoints(planned)})`;
+ const crystal=view.crystal_prices;
+ const prices=crystal?.prices || {};
+ const meso=value=>`${value.toLocaleString('ko-KR')} 메소`;
+ const crystalTotal=ids=>[...ids].every(id=>prices[id]!=null)
+  ?meso([...ids].reduce((total,id)=>total+prices[id],0)):'일부 가격 미등록';
  const completedBosses=new Set(character.cleared.map(id=>variants.get(id).name));
  const rows=[...variants.keys()].filter(id=>planned.has(id) || completed.has(id)).map(id=>{
   const {name,difficulty,boss_points}=variants.get(id);
@@ -1151,7 +1156,7 @@ function mapleBossPanel(view) {
     <input type="checkbox" data-maple-boss="${esc(id)}" aria-label="${esc(character.name+' '+label+' 보상 완료')}"
      ${checked?'checked':''} ${!writable || blocked?'disabled':''}>
     <strong>${esc(label)}</strong></label>
-    <small>${boss_points}점 · 서버 ${count}/${view.server_limit}${full?' · 한도 도달':''}${planned.has(id)?'':' · 이번 주에 이미 완료'}</small></li>`;
+    <small>${boss_points}점${prices[id]!=null?` · ${meso(prices[id])}`:''} · 서버 ${count}/${view.server_limit}${full?' · 한도 도달':''}${planned.has(id)?'':' · 이번 주에 이미 완료'}</small></li>`;
  }).join('');
  const editForm=`<form id="maple-plan-form">
   <p class="section-note"><output id="maple-plan-count">${planned.size}</output>/${view.character_limit}마리 선택</p>
@@ -1173,6 +1178,8 @@ function mapleBossPanel(view) {
   <div class="maple-plan-heading"><h3>${esc(character.name)} · ${character.plan.filter(id=>completed.has(id)).length}/${planned.size} 완료</h3>
    ${writable && !maplePlanEditing?'<button type="button" data-maple-plan="edit">주간 목록 수정</button>':''}</div>
   <p class="maple-boss-points"><strong>${pointsLabel}</strong> <span class="caption">완료 (총 예상)</span></p>
+  ${crystal?`<p class="maple-boss-points"><strong>결정석 ${crystalTotal(completed)} (${crystalTotal(planned)})</strong>
+   <span class="caption">획득 (총 예상) · 1인 클리어 · <a href="${esc(crystal.source_url)}" target="_blank" rel="noopener noreferrer">${esc(crystal.as_of)} 기준</a></span></p>`:''}
   ${maplePlanEditing?editForm:rows?`<ul class="maple-checklist">${rows}</ul>`:'<p class="section-note">저장한 주간 보스가 없습니다.</p>'}`;
  return panel('이번 주 보스 체크',content,
   `<a href="${esc(view.guild_points_source)}" target="_blank" rel="noopener noreferrer">길드 주간미션 기준</a>`,

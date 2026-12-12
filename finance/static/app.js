@@ -118,7 +118,7 @@ async function verifyReload(requestId) {
 function message(text, error=false) { const el=$('#message'); el.textContent=text; el.className=error?'error':''; el.hidden=false; }
 const button = (resource, text) => `<button data-add="${resource}" ${writable?'':'disabled'}>${esc(text || '+ '+titles[resource])}</button>`;
 const empty = (text='아직 기록이 없습니다. 첫 항목을 추가해 시작하세요.') => `<div class="empty"><div class="empty-icon">＋</div>${esc(text)}</div>`;
-function panel(title, content, actions='', description='') { return `<section class="panel"><div class="panel-head"><div><h2>${esc(title)}</h2>${description?`<p class="caption">${esc(description)}</p>`:''}</div><div class="actions">${actions}</div></div>${content}</section>`; }
+function panel(title, content, actions='', description='', headingDetail='') { return `<section class="panel"><div class="panel-head"><div>${headingDetail?`<div class="panel-title-with-detail"><h2>${esc(title)}</h2><strong>${esc(headingDetail)}</strong></div>`:`<h2>${esc(title)}</h2>`}${description?`<p class="caption">${esc(description)}</p>`:''}</div><div class="actions">${actions}</div></div>${content}</section>`; }
 function card(title, value, hint, highlight=false) { return `<article class="card ${highlight?'highlight':''}"><p class="card-label">${esc(title)}</p><div class="metric">${esc(value)}</div><span class="caption">${esc(hint)}</span></article>`; }
 function display(row,key) {
  if (key==='income_share' || key==='budget_ratio') return percentage(row[key]);
@@ -1183,7 +1183,9 @@ function mapleBossPanel(view) {
   ${maplePlanEditing?editForm:rows?`<ul class="maple-checklist">${rows}</ul>`:'<p class="section-note">저장한 주간 보스가 없습니다.</p>'}`;
  return panel('이번 주 보스 체크',content,
   `<a href="${esc(view.guild_points_source)}" target="_blank" rel="noopener noreferrer">길드 주간미션 기준</a>`,
-  `${view.week} 시작 · 매주 목요일 0시(한국 시간) · 캐릭터당 ${view.character_limit}마리 · 동일 보스·난이도 서버 보상 ${view.server_limit}회`);
+  `${view.week} 시작 · 매주 목요일 0시(한국 시간) · 캐릭터당 ${view.character_limit}마리 · 동일 보스·난이도 서버 보상 ${view.server_limit}회`,
+  crystal?`획득 메소 ${crystalTotal(view.characters.flatMap(row=>row.cleared))}
+   (${crystalTotal(view.characters.flatMap(row=>row.plan))})`:'');
 }
 async function render(focusFilter=null) {
  const sequence=++loadSequence;

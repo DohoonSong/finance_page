@@ -312,12 +312,22 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
 .maple-character-group + .maple-character-group { border-inline-start: 1px solid var(--line); padding-inline-start: .6rem; }
 .maple-characters button { padding: .5rem .65rem; }
 .maple-characters button[aria-pressed="true"] { background: var(--soft); border-color: var(--accent); }
-.maple-checklist { padding: 0; margin: 0; list-style: none; }
-.maple-checklist > li {
- display: grid; grid-template-columns: minmax(0, 1fr) auto;
- gap: .6rem; align-items: center; padding: .75rem .25rem;
+.maple-checklist {
+ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+ gap: clamp(.25rem, 1vw, .65rem); padding: 0; margin: 0; list-style: none;
 }
-.maple-checklist > li + li { border-top: 1px solid var(--line); }
+.maple-checklist > li {
+ min-width: 0; padding: clamp(.3rem, 1.15vw, .75rem);
+ border: 1px solid var(--line); border-radius: 8px; overflow-wrap: anywhere;
+}
+.maple-checklist > li:has(input:checked) { background: var(--soft); border-color: var(--accent); }
+.maple-checklist small { display: flex; flex-wrap: wrap; gap: .15rem .35rem; margin-top: .3rem; }
+.maple-extra-clears { margin-top: .75rem; }
+.maple-extra-clears summary { cursor: pointer; margin-bottom: .5rem; }
+@media (max-width: 520px) {
+ .maple-checklist .maple-difficulty { flex-direction: column; align-items: start; gap: .25rem; }
+ .maple-checklist strong { font-size: .8rem; }
+}
 .maple-save-controls { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-bottom: .75rem; }
 .maple-save-controls input { width: 5.5rem; }
 .maple-plan-heading { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; }

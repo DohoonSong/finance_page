@@ -818,3 +818,24 @@ def test_maple_boss_crystal_prices_are_loaded_from_database_settings(client, bac
     response = client.get('/api/v1/maple-bosses')
     assert response.json['data']['crystal_prices'] == prices
     assert 'maple_boss/crystal_prices' not in client.get('/api/v1/settings').text
+
+
+def test_maple_guild_activity_is_saved_with_weekly_checks(client, send, monkeypatch):
+    week = '2026-12-10'
+    monkeypatch.setattr('finance.api.current_week', lambda: week)
+    monkeypatch.setattr('finance.maple_bosses.current_week', lambda: week)
+    path = '/maple-bosses'
+
+    def activity():
+        return client.get('/api/v1' + path).json['data']['guild_activity']
+
+    assert activity() == {'flagged': [], 'sewer_points': 19}
+    boss = {'character': 'captain', 'id': 'lotus-hard', 'cleared': True}
+    result = send(path, {'week': week, 'changes': [boss], 'monthly_count': 1,
+                         'guild': {'flags': {'captain': True}, 'sewer_points': 21}}, 'PATCH')
+    assert result.status_code == 200
+    assert activity() == {'flagged': ['captain'], 'sewer_points': 21}
+    assert send(path, {'week': week, 'guild': {'flags': {'lete': True}}}, 'PATCH').status_code == 200
+    assert activity() == {'flagged': ['captain', 'lete'], 'sewer_points': 21}
+    week = '2026-12-17'
+    assert activity() == {'flagged': [], 'sewer_points': 19}

@@ -154,6 +154,21 @@ def crystal_price_table(data):
         return None
 
 
+FLAG_LIMIT = 10
+DEFAULT_SEWER_POINTS = 19
+
+
+def guild_activity(data, week):
+    key = f'{WEEK_PREFIX}{week}/guild-activity'
+    value = next((row['value'] for row in data['settings'] if row['key'] == key), None)
+    if value is None:
+        return {'flagged': [], 'sewer_points': DEFAULT_SEWER_POINTS}
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError) as exc:
+        raise AppError('길드 주간 활동 기록의 형식을 확인하세요.', 503) from exc
+
+
 def weekly_checklist(data, week):
     cleared = weekly_clears(data, week)
     plans = character_plans(data)
@@ -164,16 +179,27 @@ def weekly_checklist(data, week):
         'characters': [{'id': character, 'name': name, 'plan': plans[character], 'cleared': sorted(cleared[character])}
                        for character, name in CHARACTERS.items()],
         'server_counts': counts, 'character_limit': CHARACTER_LIMIT, 'server_limit': SERVER_LIMIT,
+        'guild_activity': guild_activity(data, week), 'flag_limit': FLAG_LIMIT,
         'monthly_count': monthly, 'weekly_total': sum(counts.values()) + monthly, 'weekly_limit': SERVER_WEEK_LIMIT,
     }
 
 
-def set_weekly_boss_batch(repo, request_id, week, changes, monthly_count=None):
+def set_weekly_boss_batch(repo, request_id, week, changes, monthly_count=None, guild=None):
     if (not isinstance(week, str) or not isinstance(changes, list)
-            or len(changes) > len(CHARACTERS) * CHARACTER_LIMIT * 2 or not changes and monthly_count is None):
+            or len(changes) > len(CHARACTERS) * CHARACTER_LIMIT * 2 or not changes and monthly_count is None and guild is None):
         raise AppError('주차와 변경할 보스 목록을 확인하세요.', 422)
     if monthly_count is not None and (type(monthly_count) is not int or not 0 <= monthly_count <= SERVER_WEEK_LIMIT):
         raise AppError('이번 주에 잡은 월간 보스 수를 0~90 사이 정수로 입력하세요.', 422)
+    if guild is not None:
+        if not isinstance(guild, dict) or not guild or set(guild) - {'flags', 'sewer_points'}:
+            raise AppError('길드 주간 활동 입력을 확인하세요.', 422)
+        flags = guild.get('flags', {})
+        if not isinstance(flags, dict) or any(key not in CHARACTERS or type(value) is not bool
+                                             for key, value in flags.items()):
+            raise AppError('플래그 레이스 참여 캐릭터를 확인하세요.', 422)
+        if 'sewer_points' in guild and (type(guild['sewer_points']) is not int
+                                      or not 0 <= guild['sewer_points'] <= 2**53 - 1):
+            raise AppError('지하 수로 스킬 포인트를 0 이상의 정수로 입력하세요.', 422)
     seen = set()
     for change in changes:
         if not isinstance(change, dict) or set(change) != {'character', 'id', 'cleared'}:
@@ -227,11 +253,26 @@ def set_weekly_boss_batch(repo, request_id, week, changes, monthly_count=None):
         if new_monthly != old_monthly:
             key = f'{WEEK_PREFIX}{week}/monthly-count'
             writes.append(setting_update(raw, key, str(new_monthly), rows.get(key, next_row)))
+            if key not in rows:
+                next_row += 1
+        if guild is not None:
+            previous = guild_activity(data, week)
+            flagged = set(previous['flagged'])
+            for character, participated in flags.items():
+                (flagged.add if participated else flagged.discard)(character)
+            if len(flagged) > FLAG_LIMIT:
+                raise AppError('플래그 레이스 참여는 최대 10명까지 저장할 수 있습니다.', 409)
+            activity = {'flagged': sorted(flagged), 'sewer_points': guild.get('sewer_points', previous['sewer_points'])}
+            if activity != previous:
+                key = f'{WEEK_PREFIX}{week}/guild-activity'
+                writes.append(setting_update(raw, key, json.dumps(activity), rows.get(key, next_row)))
         return ([writes] if writes else []), {'week': week, 'changes': changes, 'weekly_total': total}
 
     signature = ['maple_weekly_boss_batch', week, changes]
     if monthly_count is not None:
         signature.append(monthly_count)
+    if guild is not None:
+        signature.append(guild)
     return repo.mutate(request_id, signature, plan)
 
 

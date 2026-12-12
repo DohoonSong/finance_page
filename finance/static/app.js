@@ -1094,7 +1094,21 @@ let mapleSaving=false;
 let maplePlanEditing=false;
 const mapleDraft=new Map();
 let mapleMonthlyDraft=null;
-function maplePendingCount() { return mapleDraft.size+Number(mapleMonthlyDraft!==null); }
+let mapleSewerDraft=null;
+const mapleFlagDraft=new Map();
+function maplePendingCount() {
+ return mapleDraft.size+mapleFlagDraft.size+Number(mapleMonthlyDraft!==null)+Number(mapleSewerDraft!==null);
+}
+function mapleSewerValue(view) {
+ const points=mapleSewerDraft===null?view.guild_activity.sewer_points:Number(mapleSewerDraft);
+ return mapleSewerDraft!=='' && Number.isSafeInteger(points) && points>=0?points:null;
+}
+function discardMapleDraft() {
+ mapleDraft.clear();
+ mapleFlagDraft.clear();
+ mapleMonthlyDraft=null;
+ mapleSewerDraft=null;
+}
 function mapleMonthlyValue(view) {
  const value=mapleMonthlyDraft===null?view.monthly_count:Number(mapleMonthlyDraft);
  return mapleMonthlyDraft!=='' && Number.isInteger(value) && value>=0 && value<=view.weekly_limit?value:null;
@@ -1142,6 +1156,14 @@ function mapleBossPanel(view) {
  const weeklyPoints=ids=>Math.min(10,Math.floor(bossPoints(ids)/80));
  const totalBossPoints=field=>bossPoints(view.characters.flatMap(row=>row[field]));
  const totalWeeklyPoints=field=>view.characters.reduce((total,row)=>total+weeklyPoints(row[field]),0);
+ const flags=new Set(view.guild_activity.flagged);
+ for (const [id,participated] of mapleFlagDraft) {
+  if (participated) flags.add(id);
+  else flags.delete(id);
+ }
+ const missionSkill=Math.floor(totalWeeklyPoints('cleared')/20);
+ const skillBase=flags.size+missionSkill;
+ const sewer=mapleSewerValue(view);
  const crystal=view.crystal_prices;
  const prices=crystal?.prices || {};
  const meso=value=>`${(value/100_000_000).toFixed(2)}억`;
@@ -1173,7 +1195,7 @@ function mapleBossPanel(view) {
   <strong id="maple-weekly-total">${mapleTotalLabel(view)}</strong>
   ${writable?`<label>이번 주 월간 보스 수<input id="maple-monthly-count" type="number" min="0" max="${view.weekly_limit}"
    step="1" value="${esc(mapleMonthlyDraft ?? view.monthly_count)}"></label>
-   <button type="button" class="primary" data-maple-save ${!maplePendingCount() || mapleMonthlyValue(view)===null?'disabled':''}>저장</button>
+   <button type="button" class="primary" data-maple-save ${!maplePendingCount() || mapleMonthlyValue(view)===null || sewer===null?'disabled':''}>저장</button>
    <button type="button" data-maple-discard ${maplePendingCount()?'':'hidden'}>변경 취소</button>
    <span id="maple-pending-count" class="caption" role="status">${maplePendingCount()?`저장 전 변경 ${maplePendingCount()}건`:''}</span>`:''}</div>`:'';
  const content=`<div class="maple-characters" role="group" aria-label="캐릭터 선택">${controls}</div>
@@ -1182,8 +1204,18 @@ function mapleBossPanel(view) {
    보스 포인트 ${totalBossPoints('cleared')} (${totalBossPoints('plan')}) ·
    <strong>주간미션 포인트 ${totalWeeklyPoints('cleared')} (${totalWeeklyPoints('plan')})</strong>
    <span class="caption">완료 (총 예상) · 캐릭터별 보스 포인트 80점당 1점, 최대 10점</span></p>
+  <div class="maple-save-controls" aria-label="주간 길드 스킬 포인트">
+   <strong>주간 길드 스킬 포인트 <output id="maple-skill-total" data-base="${skillBase}">${sewer===null?'—':skillBase+sewer}</output>점</strong>
+   <span>플래그 레이스 ${flags.size}점 (${flags.size}/${view.flag_limit}명)</span>
+   <span>길드 주간미션 ${missionSkill}점</span>
+   ${writable && !maplePlanEditing?`<label>지하 수로 스킬 포인트<input id="maple-sewer-points" type="number" min="0" step="1"
+    value="${esc(mapleSewerDraft ?? view.guild_activity.sewer_points)}"></label>`:`<span>지하 수로 ${sewer ?? '—'}점</span>`}
+  </div>
   <div class="maple-plan-heading"><h3>${esc(character.name)} · ${character.plan.filter(id=>completed.has(id)).length}/${planned.size} 완료</h3>
    ${writable && !maplePlanEditing?'<button type="button" data-maple-plan="edit">주간 목록 수정</button>':''}</div>
+  ${!maplePlanEditing?`<label class="maple-difficulty"><input type="checkbox" data-maple-flag
+    ${flags.has(character.id)?'checked':''} ${!writable || (!flags.has(character.id) && flags.size>=view.flag_limit)?'disabled':''}>
+    플래그 레이스 참여</label>`:''}
   <p class="maple-boss-points"><strong>${pointsLabel}</strong> · <strong>길드 주간 포인트 ${weeklyPoints(completed)} (${weeklyPoints(planned)})</strong>
    <span class="caption">완료 (총 예상)</span></p>
   ${crystal?`<p class="maple-boss-points"><strong>결정석 ${crystalTotal(completed)} (${crystalTotal(planned)})</strong>
@@ -1304,8 +1336,7 @@ async function render(focusFilter=null) {
    const data=await api('/maple-bosses');
    if (sequence!==loadSequence) return;
    if (mapleView && mapleView.week!==data.week && maplePendingCount()) {
-    mapleDraft.clear();
-    mapleMonthlyDraft=null;
+    discardMapleDraft();
     message('주차가 바뀌어 이전 주의 미저장 체크를 초기화했습니다.');
    }
    mapleView=data;
@@ -1679,8 +1710,7 @@ workspace.addEventListener('click',async e=>{
  }
  if ('mapleDiscard' in el.dataset) {
   if (!mapleSaving) {
-   mapleDraft.clear();
-   mapleMonthlyDraft=null;
+   discardMapleDraft();
    refreshMapleBossPanel('[data-maple-character][aria-pressed="true"]');
   }
   return;
@@ -1997,17 +2027,21 @@ function stageMapleBoss(input) {
 async function saveMapleChecks(button) {
  if (mapleSaving || !maplePendingCount() || workspace.hasAttribute('aria-busy')) return;
  const monthly=mapleMonthlyValue(mapleView);
- if (monthly===null) return;
+ const sewer=mapleSewerValue(mapleView);
+ if (monthly===null || sewer===null) return;
  const payload={week:mapleView.week,changes:[...mapleDraft.values()]};
  if (mapleMonthlyDraft!==null) payload.monthly_count=monthly;
+ if (mapleFlagDraft.size || mapleSewerDraft!==null) {
+  payload.guild={flags:Object.fromEntries(mapleFlagDraft)};
+  if (mapleSewerDraft!==null) payload.guild.sewer_points=sewer;
+ }
  mapleSaving=true;
  button.disabled=true;
  try {
   await api('/maple-bosses','PATCH',payload);
-  mapleDraft.clear();
-  mapleMonthlyDraft=null;
+  discardMapleDraft();
   await render();
-  message('보스 완료 체크를 저장했습니다.');
+  message('이번 주 보스와 길드 활동을 저장했습니다.');
  } catch (error) {
   message(error.message,true);
  } finally {
@@ -2016,11 +2050,18 @@ async function saveMapleChecks(button) {
  }
 }
 workspace.addEventListener('input',e=>{
- if (e.target.id!=='maple-monthly-count') return;
- const value=e.target.value;
- mapleMonthlyDraft=value!=='' && Number(value)===mapleView.monthly_count?null:value;
+ const {id,value}=e.target;
+ if (id==='maple-monthly-count') {
+  mapleMonthlyDraft=value!=='' && Number(value)===mapleView.monthly_count?null:value;
+ } else if (id==='maple-sewer-points') {
+  mapleSewerDraft=value!=='' && Number(value)===mapleView.guild_activity.sewer_points?null:value;
+  const total=$('#maple-skill-total',workspace);
+  const sewer=mapleSewerValue(mapleView);
+  total.textContent=sewer===null?'—':Number(total.dataset.base)+sewer;
+ } else return;
  const pending=maplePendingCount();
- $('[data-maple-save]',workspace).disabled=mapleSaving || !pending || mapleMonthlyValue(mapleView)===null;
+ $('[data-maple-save]',workspace).disabled=mapleSaving || !pending ||
+  mapleMonthlyValue(mapleView)===null || mapleSewerValue(mapleView)===null;
  $('[data-maple-discard]',workspace).hidden=!pending;
  $('#maple-weekly-total',workspace).textContent=mapleTotalLabel(mapleDraftView(mapleView));
  $('#maple-pending-count',workspace).textContent=pending?`저장 전 변경 ${pending}건`:'';
@@ -2029,6 +2070,18 @@ workspace.addEventListener('change',e=>{
  const mapleForm=e.target.closest('#maple-plan-form');
  if (mapleForm) {
   $('#maple-plan-count',mapleForm).textContent=[...mapleForm.querySelectorAll('select')].filter(input=>input.value).length;
+  return;
+ }
+ if ('mapleFlag' in e.target.dataset) {
+  const checked=e.target.checked;
+  if (mapleSaving || workspace.hasAttribute('aria-busy')) {
+   e.target.checked=!checked;
+   return;
+  }
+  const character=mapleCharacter || mapleView.characters[0].id;
+  if (mapleView.guild_activity.flagged.includes(character)===checked) mapleFlagDraft.delete(character);
+  else mapleFlagDraft.set(character,checked);
+  refreshMapleBossPanel('[data-maple-flag]');
   return;
  }
  if ('mapleBoss' in e.target.dataset) {

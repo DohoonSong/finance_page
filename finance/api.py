@@ -157,14 +157,15 @@ def maple_bosses():
         return ok(weekly_checklist(repo.read(), current_week()))
     if request.method == 'POST':
         return ok(add_boss(repo, g.request_id, body(('name',)).get('name')), 201)
-    payload = body(('id', 'week', 'cleared', 'character', 'changes', 'monthly_count'))
-    if 'changes' in payload or 'monthly_count' in payload:
-        if set(payload) - {'week', 'changes', 'monthly_count'}:
+    payload = body(('id', 'week', 'cleared', 'character', 'changes', 'monthly_count', 'guild'))
+    if {'changes', 'monthly_count', 'guild'} & payload.keys():
+        if set(payload) - {'week', 'changes', 'monthly_count', 'guild'}:
             raise AppError('일괄 저장에는 주차와 변경 목록을 전달하세요.', 422)
         if 'monthly_count' in payload and type(payload['monthly_count']) is not int:
             raise AppError('이번 주에 잡은 월간 보스 수는 정수로 입력하세요.', 422)
         return ok(set_weekly_boss_batch(repo, g.request_id, payload.get('week'),
-                                      payload.get('changes', []), payload.get('monthly_count')))
+                                      payload.get('changes', []), payload.get('monthly_count'),
+                                      payload.get('guild')))
     if 'character' in payload:
         return ok(set_weekly_boss(repo, g.request_id, payload['character'], payload.get('id'),
                                   payload.get('week'), payload.get('cleared')))

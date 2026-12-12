@@ -839,3 +839,32 @@ def test_maple_guild_activity_is_saved_with_weekly_checks(client, send, monkeypa
     assert activity() == {'flagged': ['captain', 'lete'], 'sewer_points': 21, 'hunting_points': {'captain': 12}}
     week = '2026-12-17'
     assert activity() == {'flagged': [], 'sewer_points': 19, 'hunting_points': {}}
+
+
+def test_maple_character_profile_queries_nexon_without_returning_credentials(app, client, monkeypatch):
+    from unittest.mock import Mock
+
+    app.config.update(NEXON_API_KEY='test-secret-nexon', NEXON_MAPLE_CHARACTERS='{"captain":"실제닉네임"}')
+    requests_get = Mock(side_effect=[
+        Mock(status_code=200, **{'json.return_value': {'ocid': 'test-ocid'}}),
+        Mock(status_code=200, **{'json.return_value': {'character_name': '실제닉네임', 'character_level': 280}}),
+        Mock(status_code=200, **{'json.return_value': {'final_stat': [{'stat_name': 'STR', 'stat_value': '100'}]}}),
+        Mock(status_code=200, **{'json.return_value': {'item_equipment': [{'item_name': '예시 장비'}]}}),
+    ])
+    monkeypatch.setattr('finance.maple_profile.requests.get', requests_get)
+    path = '/api/v1/maple-bosses/profile/captain'
+    assert app.test_client().get(path).status_code == 401
+    requests_get.assert_not_called()
+
+    response = client.get(path)
+    assert response.status_code == 200
+    data = response.json['data']
+    assert data['profile']['character_level'] == 280
+    assert data['stats'][0]['stat_value'] == '100'
+    assert data['equipment'][0]['item_name'] == '예시 장비'
+    assert b'test-secret-nexon' not in response.data and b'test-ocid' not in response.data
+    assert requests_get.call_args_list[0].kwargs['params'] == {'character_name': '실제닉네임'}
+    assert all(call.kwargs['headers'] == {'x-nxopen-api-key': 'test-secret-nexon'}
+               and call.kwargs['allow_redirects'] is False for call in requests_get.call_args_list)
+    assert client.get('/api/v1/maple-bosses/profile/lete').status_code == 503
+    assert requests_get.call_count == 4

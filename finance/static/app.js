@@ -1156,6 +1156,104 @@ function refreshMapleBossPanel(selector) {
  workspace.innerHTML=mapleBossPanel(mapleView);
  if (selector) $(selector,workspace)?.focus({preventScroll:true});
 }
+const mapleProfiles=new Map();
+const mapleProfileModes=[['list','분류별 장비'],['slots','장비 슬롯'],['json','JSON 텍스트']];
+const mapleEquipmentGroups=[
+ ['무기·보조무기·엠블렘',['무기','보조무기','엠블렘']],
+ ['모자·상의·하의',['모자','상의','한벌옷','하의']],
+ ['신발·망토·장갑·견장',['신발','망토','장갑','어깨장식','견장']],
+ ['반지',['반지']],
+ ['장신구',['얼굴장식','눈장식','귀고리','펜던트','벨트','포켓 아이템','뱃지','훈장']],
+ ['하트',['기계 심장','하트']],
+];
+function mapleNexonImage(url) {
+ return typeof url==='string' && url.startsWith('https://open.api.nexon.com/static/maplestory/')
+  ?`<img src="${esc(url)}" alt="" loading="lazy">`:'';
+}
+function mapleGroupedEquipment(items) {
+ const groups=mapleEquipmentGroups.map(([label])=>({label,items:[]}));
+ groups.push({label:'기타',items:[]});
+ const normalize=value=>String(value || '').replace(/\s+/g,'');
+ for (const item of items) {
+  const slot=normalize(item.item_equipment_slot);
+  const part=normalize(item.item_equipment_part);
+  const index=mapleEquipmentGroups.findIndex(([,keys])=>keys.some(key=>{
+   const name=normalize(key);
+   return part===name || slot===name || new RegExp('^'+name+'[0-9]+$').test(slot);
+  }));
+  groups[index<0?groups.length-1:index].items.push(item);
+ }
+ return groups.filter(group=>group.items.length).map(group=>({...group,items:group.items.sort((a,b)=>{
+  const options=mapleEquipmentGroups.find(([label])=>label===group.label)?.[1] || [];
+  const order=item=>options.findIndex(name=>[item.item_equipment_slot,item.item_equipment_part].some(v=>
+   normalize(v).replace(/[0-9]+$/,'')===normalize(name)));
+  return order(a)-order(b) || String(a.item_equipment_slot).localeCompare(String(b.item_equipment_slot),'ko',{numeric:true});
+ })}));
+}
+function mapleEquipmentCard(item,mode) {
+ const name=item.item_name || '이름 없음';
+ const stars=Number(item.starforce);
+ const potentials=['potential_option_1','potential_option_2','potential_option_3',
+  'additional_potential_option_1','additional_potential_option_2','additional_potential_option_3'].filter(key=>item[key]);
+ return `<details class="maple-equipment-item ${mode==='slots'?'maple-slot':''}"><summary>${mapleNexonImage(item.item_icon)}
+  <span><small>${esc(item.item_equipment_slot)}</small><strong>${esc(name)}</strong>
+  ${stars>0?`<small>스타포스 ${stars}성</small>`:''}</span></summary>
+  ${item.potential_option_grade?`<p class="caption">잠재능력 ${esc(item.potential_option_grade)}${item.additional_potential_option_grade?
+   ` · 에디셔널 ${esc(item.additional_potential_option_grade)}`:''}</p>`:''}
+  ${potentials.length?`<ul class="maple-equipment-options">${potentials.map(key=>`<li>${esc(item[key])}</li>`).join('')}</ul>`:''}
+  ${item.item_total_option?`<dl class="maple-profile-stats">${Object.entries(item.item_total_option).filter(([,value])=>Number(value)!==0)
+   .map(([key,value])=>`<div><dt>${esc(key)}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`:''}</details>`;
+}
+function mapleProfilePanel(character) {
+ const state=mapleProfiles.get(character.id);
+ const data=state?.data;
+ let content='<p class="section-note">Nexon Open API에서 최근 공개된 장비와 스탯을 조회합니다.</p>';
+ if (state?.loading) content='<p role="status">캐릭터 정보를 불러오는 중입니다…</p>';
+ else if (state?.error) content=`<p class="error" role="alert">${esc(state.error)}</p>`;
+ else if (data) {
+  const mode=state.mode || 'list';
+  const info=data.profile;
+  const summary=`<div class="maple-profile-banner">${mapleNexonImage(info.character_image)}
+   <div><strong>${esc(info.character_name || character.name)}</strong>
+   <p class="caption">${[info.world_name,info.character_class,info.character_level==null?'':`Lv. ${info.character_level}`].filter(Boolean).map(esc).join(' · ')}</p></div></div>`;
+  const controls=`<div class="maple-characters" role="group" aria-label="캐릭터 정보 보기">
+   ${mapleProfileModes.map(([id,label])=>`<button type="button" data-maple-profile-mode="${id}"
+    aria-pressed="${mode===id}">${label}</button>`).join('')}</div>`;
+  if (mode==='json') {
+   content=summary+controls+`<label>캐릭터 장비·스탯 JSON<textarea class="maple-profile-json" readonly rows="14" spellcheck="false">${esc(JSON.stringify(data,null,2))}</textarea></label>`;
+  } else {
+   const groups=mapleGroupedEquipment(data.equipment);
+   const equipment=groups.map(group=>`<section><h3>${group.label}</h3>
+    <div class="${mode==='slots'?'maple-slot-grid':'maple-equipment-list'}">${group.items.map(item=>mapleEquipmentCard(item,mode)).join('')}</div></section>`).join('');
+   const stats=data.stats.map(row=>`<div><dt>${esc(row.stat_name)}</dt><dd>${esc(row.stat_value)}</dd></div>`).join('');
+   content=summary+controls+`<details class="actual-table" open><summary>캐릭터 스탯</summary>
+    ${stats?`<dl class="maple-profile-stats">${stats}</dl>`:'<p class="caption">조회된 스탯이 없습니다.</p>'}</details>
+    <div class="maple-equipment-groups">${equipment || '<p class="caption">조회된 장비가 없습니다.</p>'}</div>`;
+  }
+ }
+ return `<div id="maple-profile">${panel(character.name+' 장비·스탯',content,
+  `<button type="button" data-maple-profile-load="${esc(character.id)}" ${state?.loading?'disabled':''}>${data?'다시 조회':'Nexon에서 조회'}</button>`)}</div>`;
+}
+function currentMapleCharacter() {
+ return mapleView.characters.find(row=>row.id===mapleCharacter) || mapleView.characters[0];
+}
+function refreshMapleProfile(character) {
+ const container=$('#maple-profile',workspace);
+ if (container && currentMapleCharacter().id===character.id) container.outerHTML=mapleProfilePanel(character);
+}
+async function loadMapleProfile(character) {
+ if (mapleProfiles.get(character.id)?.loading) return;
+ const mode=mapleProfiles.get(character.id)?.mode;
+ mapleProfiles.set(character.id,{loading:true,mode});
+ refreshMapleProfile(character);
+ try {
+  const data=await api('/maple-bosses/profile/'+encodeURIComponent(character.id));
+  mapleProfiles.set(character.id,{data,mode});
+ } catch (error) {
+  mapleProfiles.set(character.id,{error:error.message,mode});
+ }
+ refreshMapleProfile(character);
+}
 function mapleBossPanel(view) {
  view=mapleDraftView(view);
  const character=view.characters.find(row=>row.id===mapleCharacter) || view.characters[0];
@@ -1255,7 +1353,7 @@ function mapleBossPanel(view) {
   `<a href="${esc(view.guild_points_source)}" target="_blank" rel="noopener noreferrer">길드 주간미션 기준</a>`,
   `${view.week} 시작 · 매주 목요일 0시(한국 시간) · 캐릭터당 ${view.character_limit}마리 · 동일 보스·난이도 서버 보상 ${view.server_limit}회`,
   crystal?`획득 메소 ${crystalTotal(view.characters.flatMap(row=>row.cleared))}
-   (${crystalTotal(view.characters.flatMap(row=>row.plan))})`:'');
+   (${crystalTotal(view.characters.flatMap(row=>row.plan))})`:'')+mapleProfilePanel(character);
 }
 async function render(focusFilter=null) {
  const sequence=++loadSequence;
@@ -1720,6 +1818,21 @@ function changeFilter(key,value) {
 }
 workspace.addEventListener('click',async e=>{
  const el=e.target.closest('button');if(!el || el.disabled)return;
+ if (el.dataset.mapleProfileLoad) {
+  const character=currentMapleCharacter();
+  if (character.id===el.dataset.mapleProfileLoad) await loadMapleProfile(character);
+  return;
+ }
+ if (el.dataset.mapleProfileMode) {
+  const character=currentMapleCharacter();
+  const state=mapleProfiles.get(character.id);
+  if (state?.data && mapleProfileModes.some(([id])=>id===el.dataset.mapleProfileMode)) {
+   state.mode=el.dataset.mapleProfileMode;
+   refreshMapleProfile(character);
+   $(`[data-maple-profile-mode="${state.mode}"]`,workspace)?.focus({preventScroll:true});
+  }
+  return;
+ }
  if (el.dataset.mapleCharacter) {
   if (mapleSaving || workspace.hasAttribute('aria-busy')) return;
   mapleCharacter=el.dataset.mapleCharacter;

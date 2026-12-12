@@ -343,3 +343,21 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
 
 .maple-hunting { width: fit-content; margin: .5rem 0; }
 .maple-hunting input { width: 6rem; }
+
+.maple-profile-banner { display: flex; align-items: center; gap: .75rem; margin-bottom: .75rem; }
+.maple-profile-banner img { width: 72px; height: 72px; object-fit: contain; background: var(--soft); border-radius: 12px; }
+.maple-profile-banner p { margin: .25rem 0 0; }
+.maple-profile-json { width: 100%; max-width: 100%; resize: vertical; font-family: monospace; }
+.maple-profile-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .4rem .8rem; }
+.maple-profile-stats div { display: flex; justify-content: space-between; gap: .5rem; overflow-wrap: anywhere; }
+.maple-profile-stats dd { margin: 0; text-align: end; }
+.maple-equipment-groups { display: grid; gap: .75rem; margin-top: 1rem; }
+.maple-equipment-list, .maple-slot-grid { display: grid; gap: .35rem; }
+.maple-slot-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); }
+.maple-equipment-item { min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: .5rem; overflow-wrap: anywhere; }
+.maple-equipment-item summary { display: flex; align-items: center; gap: .45rem; cursor: pointer; }
+.maple-equipment-item summary img { width: 32px; height: 32px; object-fit: contain; flex-shrink: 0; }
+.maple-equipment-item summary span { display: grid; gap: .15rem; }
+.maple-slot summary { flex-direction: column; align-items: start; }
+.maple-slot[open] { grid-column: 1 / -1; }
+.maple-equipment-options { margin: .3rem 0; padding-left: 1.2rem; }

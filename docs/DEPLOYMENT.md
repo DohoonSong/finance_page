@@ -95,3 +95,14 @@ Google Cloud 프로젝트에서 **Google Drive API**를 활성화하고, 백업 
 서버의 `.env`에 `CLEV_BACKUP_FOLDER_ID=1Oj4v4re7dxID6il27F5nP39sJAMvmCPv`를 추가한 뒤 Reload합니다. **설정 → ClevMoney 백업 → 최신 백업 가져오기**를 누르면 Drive에서 수정 시각이 가장 최근인 ClevMoney 백업을 읽습니다.
 
 첫 가져오기에서 운영 스프레드시트에 `actual_transactions` 탭을 만듭니다. 파일 ID·수정 시각·거래 수·월별 행 범위를 첫 행에, 거래 스키마를 둘째 행에 기록합니다. 이후 최신 백업의 전체 거래로 해당 탭을 교체합니다. 웹앱의 예산 원장과 월마감 계산은 기존 데이터를 사용합니다. 백업에 보관된 정산·저축 등은 원본 수입/지출 구분을 따르며 명시적 계좌 이체 분류는 합계에서 분리합니다. 가져온 내역은 **실제 수입·지출** 메뉴에서 조회합니다.
+
+### 메이플 장비·스탯 조회
+
+PythonAnywhere의 프로젝트 `.env`에 Nexon Open API 키와 실제 게임 닉네임을 등록한 뒤 Web 탭에서 Reload합니다. 아래 값은 형식 예시입니다. 캐릭터 목록에 표시되는 직업명과 인게임 닉네임이 다르면 실제 인게임 닉네임을 지정합니다.
+
+```dotenv
+NEXON_API_KEY='발급받은 키'
+NEXON_MAPLE_CHARACTERS='{"captain":"캡틴_실제닉네임","lete":"레테_실제닉네임","lara":"라라_실제닉네임","fire-poison":"불독_실제닉네임","marksman":"신궁_실제닉네임","blaster":"블래스터_실제닉네임","flame-wizard":"플레임위자드_실제닉네임","night-lord":"나이트로드_실제닉네임","angelic-buster":"엔젤릭버스터_실제닉네임"}'
+```
+
+캐릭터별 보스 체크 아래에서 **Nexon에서 조회**를 누르면 최근 공개된 장비와 스탯을 불러옵니다. PythonAnywhere에서 `open.api.nexon.com`에 연결할 수 있어야 합니다. [Nexon Open API 메이플스토리 문서](https://openapi.nexon.com/game/maplestory/)

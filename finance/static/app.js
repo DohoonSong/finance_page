@@ -848,12 +848,14 @@ function taxRangeLabel(rules,keys,basis) {
 function taxBasisMarkup(basis) {
  return basis?`<small class="caption tax-estimate-basis">${esc(basis)}</small>`:'';
 }
-function taxAnnualControl(field,inputs,canEdit) {
+function taxAnnualControl(field,inputs,canEdit,label='') {
  const input=inputs[field];
- if (!input) return '';
+ if (!input) return label;
  const value=field==='personal_count'?`${input.value}명`:money(input.value);
- return taxBasisMarkup(`${input.basis} ${value}`)+(canEdit
-  ?`<button class="tax-input-edit" type="button" data-tax-annual="${field}" aria-label="${esc(input.label)} 수정">수정</button>`:'');
+ const basis=taxBasisMarkup(`${input.basis} ${value}`);
+ const button=canEdit
+  ?`<button class="tax-input-edit" type="button" data-tax-annual="${field}" aria-label="${esc(input.label)} 수정">수정</button>`:'';
+ return label?`<span class="tax-inline-edit">${label}${button}</span>${basis}`:basis+button;
 }
 function taxCardEstimate(summary,rules) {
  const thresholdRule=rules.find(rule=>rule.rule_key==='card_threshold' && rule.applied);
@@ -912,7 +914,9 @@ function taxEstimateLabel(key,label,summary,rules,inputs,canEdit) {
   const range=ranges[key];
   if (range) return label+taxBasisMarkup(`${range[1]} ${money(range[2])}`)
    +taxBasisMarkup(taxRangeLabel(rules,[range[0]],range[1]));
-  return label+control(key==='personal_deduction'?'personal_count':key);
+  if (key==='personal_deduction') return taxAnnualControl('personal_count',inputs,canEdit,label);
+  if (key==='personal_extra') return taxAnnualControl(key,inputs,canEdit,label);
+  return label+control(key);
  }
  return `<details><summary>${label}</summary><dl class="tax-amount-details">
   ${rows.map(([name,amount,basis,field])=>`<div><dt>${name}${taxBasisMarkup(basis)}${control(field)}</dt><dd>${amount==null?'—':money(amount)}</dd></div>`).join('')}</dl>

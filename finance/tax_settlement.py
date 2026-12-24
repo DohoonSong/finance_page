@@ -367,6 +367,35 @@ def row_version(row, fields):
     return sha256(json.dumps([row.get(key, '') for key in fields if key], ensure_ascii=False).encode()).hexdigest()
 
 
+def delete_tax_payment(book, month, index, version):
+    if type(index) is not int or index < 2 or not isinstance(version, str) or len(version) != 64:
+        raise AppError('삭제할 급여 기록을 확인하세요.')
+    values, = read_tax_ranges(book, RANGES[:1])
+    rows = indexed_tax_rows(values, 'payroll')
+    tab, fields, _ = EDITABLE['payroll']
+    source_column = fields.index('source_row')
+    marker = f'deleted:{month}:{version}:'
+    raw = values[index - 1] if index <= len(values) else []
+    if raw and raw[0] == '' and len(raw) > source_column and str(raw[source_column]).startswith(marker):
+        return
+    row = rows.get(index)
+    if row is None or row['month'] != month or row_version(row, fields) != version:
+        raise AppError('급여 기록이 변경되었습니다. 새로고침 후 다시 시도하세요.', 409, 'tax_conflict')
+    metadata = book.fetch_sheet_metadata(params={'fields': 'sheets(properties(sheetId,title))'})
+    sheet_id = next(entry['properties']['sheetId'] for entry in metadata['sheets']
+                    if entry['properties']['title'] == tab)
+    # Reserve the row index so edits to neighboring payments retain their targets.
+    creation_marker = str(row['source_row'])
+    marker += creation_marker if creation_marker.startswith('app:') else ''
+    book.batch_update({'requests': [{'updateCells': {
+        'range': {'sheetId': sheet_id, 'startRowIndex': index - 1, 'endRowIndex': index,
+                  'startColumnIndex': 0, 'endColumnIndex': len(values[0])},
+        'rows': [{'values': [{} for _ in range(source_column)]
+                  + [{'userEnteredValue': {'stringValue': marker}}]}],
+        'fields': 'userEnteredValue',
+    }}]})
+
+
 def edit_tax_month(book, month, changes, request_id=None):
     if not isinstance(changes, list) or not 1 <= len(changes) <= 50:
         raise AppError('수정할 급여 또는 참고 항목을 선택하세요.')
@@ -418,8 +447,11 @@ def edit_tax_month(book, month, changes, request_id=None):
             if extra:
                 fingerprint = sha256(json.dumps([month, label.strip(), values], sort_keys=True).encode()).hexdigest()
                 prefix = f'app:{request_id}:'
-                prior = next((str(row['source_row']) for row in rows.values()
-                              if str(row['source_row']).startswith(prefix)), None)
+                source_column = fields.index('source_row')
+                markers = (str(row[source_column]) for row in source[kind][1:] if len(row) > source_column)
+                creation_markers = (marker.split(':', 3)[-1] if marker.startswith('deleted:') else marker
+                                    for marker in markers)
+                prior = next((marker for marker in creation_markers if marker.startswith(prefix)), None)
                 if prior == prefix + fingerprint:
                     continue
                 if prior:

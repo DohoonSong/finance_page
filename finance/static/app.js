@@ -720,8 +720,10 @@ const withholdingLabels={
 };
 const pendingTaxExclusions=new Set();
 function taxTable(rows, fields, canEdit=false) {
- return `<div class="table-wrap"><table><thead><tr>${fields.map(key=>`<th scope="col">${key==='exclude_from_settlement'?'연말정산 제외':taxLabels[key] ?? withholdingLabels[key]}</th>`).join('')}</tr></thead>
+ return `<div class="table-wrap"><table><thead><tr>${fields.map(key=>`<th scope="col">${key==='delete_payment'?'관리':key==='exclude_from_settlement'?'연말정산 제외':taxLabels[key] ?? withholdingLabels[key]}</th>`).join('')}</tr></thead>
   <tbody>${rows.map(row=>`<tr>${fields.map(key=>{
+   if (key==='delete_payment') return `<td><button type="button" data-tax-delete="${row.edit_row}"
+    aria-label="${esc(row.month+' '+row.payment_label+' 삭제')}">삭제</button></td>`;
    if (key==='exclude_from_settlement') return `<td><input type="checkbox" data-tax-exclude="${row.edit_row}"
     aria-label="${esc(row.month+' '+row.payment_label+' 연말정산 제외')}" ${row[key]===1?'checked':''}
     ${!canEdit || pendingTaxExclusions.has(row.edit_row)?'disabled':''}></td>`;
@@ -963,6 +965,7 @@ function taxPage(data, selectedMonth) {
   const reference=activity.filter(row=>row.month===month);
   const paymentFields=taxPayrollFields.filter(key=>key!=='other_pay' || payments.some(row=>row.payment_type==='extra'));
   paymentFields.splice(1,0,'exclude_from_settlement');
+  if (writable && database_url) paymentFields.splice(2,0,'delete_payment');
   if (withholding) paymentFields.push(...Object.keys(withholdingLabels));
   return `<details class="tax-month actual-table" ${month===selectedMonth?'open':''}><summary>${index+1}월 · ${regularMonths.has(month)?'입력 완료':'정기급여 미입력'}</summary>
    ${writable && database_url?`<button type="button" data-tax-edit="${month}">${index+1}월 수정</button> <button type="button" data-tax-extra="${month}">+ 별도지급</button>`:''}
@@ -1070,6 +1073,15 @@ async function saveTaxMonth(form) {
  message(extra?'별도지급을 저장했습니다.':'급여와 월별 참고 항목을 저장했습니다.');
  await render();
  const section=$(`[data-tax-edit="${month}"]`)?.closest('details');
+ if (section) section.open=true;
+}
+async function removeTaxPayment(index) {
+ const row=taxView?.payroll.find(payment=>payment.edit_row===index);
+ if (!row || !confirm(`${row.month} ${row.payment_label} 기록을 삭제할까요? 삭제한 기록은 복구할 수 없습니다.`)) return;
+ await api('/tax-settlement/'+row.month,'DELETE',{row:index,version:row.edit_version});
+ message('급여 기록을 삭제했습니다.');
+ await render();
+ const section=$(`[data-tax-edit="${row.month}"]`)?.closest('details');
  if (section) section.open=true;
 }
 function clevBackupStatus(backup, unavailable=false) {
@@ -1808,6 +1820,9 @@ workspace.addEventListener('click',async e=>{
  try {
   if(el.dataset.taxAnnual){
    if (!workspace.hasAttribute('aria-busy')) openTaxAnnual(el.dataset.taxAnnual);
+  }
+  else if(el.dataset.taxDelete){
+   if (!workspace.hasAttribute('aria-busy')) await removeTaxPayment(Number(el.dataset.taxDelete));
   }
   else if(el.dataset.taxEdit || el.dataset.taxExtra){
    if (!workspace.hasAttribute('aria-busy')) openTaxMonth(el.dataset.taxEdit || el.dataset.taxExtra, Boolean(el.dataset.taxExtra), Number(el.dataset.taxExtraRow || 0));

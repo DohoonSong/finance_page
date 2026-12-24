@@ -3,7 +3,7 @@ from unittest.mock import Mock
 import pytest
 
 from finance.schema import AppError
-from finance.tax_settlement import LEGACY_MONTH_FIELDS, LEGACY_PAYROLL_FIELDS, MONTH_FIELDS, PAYROLL_FIELDS, RULE_FIELDS, edit_tax_month, load_tax_year, row_version
+from finance.tax_settlement import LEGACY_MONTH_FIELDS, LEGACY_PAYROLL_FIELDS, MONTH_FIELDS, PAYROLL_FIELDS, RULE_FIELDS, delete_tax_payment, edit_tax_month, indexed_tax_rows, load_tax_year, row_version
 
 
 def test_month_edit_preserves_payroll_formulas_and_adds_missing_reference_row():
@@ -276,3 +276,31 @@ def test_annual_inputs_keep_legacy_rows_and_isolate_years():
     )
     with pytest.raises(AppError, match='직접 수정'):
         edit_tax_annual(book, '2026', 'card_deduction', None, 10)
+
+@pytest.mark.parametrize('fields', [PAYROLL_FIELDS, LEGACY_PAYROLL_FIELDS])
+def test_delete_single_payroll_payment_preserves_row_positions_and_can_retry(fields):
+    book = Mock()
+    regular = dict.fromkeys(fields, '')
+    regular.update(tax_year=2026, month='2026-11', payment_type='regular', base_salary=100)
+    extra = dict.fromkeys(fields, '')
+    extra.update(tax_year=2026, month='2026-11', payment_type='extra', other_pay=50)
+    sheet = [fields, list(regular.values()), list(extra.values())]
+    book.values_batch_get.return_value = {'valueRanges': [{'values': sheet}]}
+    book.fetch_sheet_metadata.return_value = {'sheets': [
+        {'properties': {'sheetId': 1, 'title': 'tax_payroll'}},
+    ]}
+    version = row_version(regular, PAYROLL_FIELDS)
+    with pytest.raises(AppError, match='변경되었습니다'):
+        delete_tax_payment(book, '2026-12', 2, version)
+    book.batch_update.assert_not_called()
+
+    delete_tax_payment(book, '2026-11', 2, version)
+    update, = book.batch_update.call_args.args[0]['requests']
+    cells = update['updateCells']
+    assert cells['range'] == {'sheetId': 1, 'startRowIndex': 1, 'endRowIndex': 2,
+                              'startColumnIndex': 0, 'endColumnIndex': len(fields)}
+    sheet[1] = [cell.get('userEnteredValue', {}).get('stringValue', '')
+                for cell in cells['rows'][0]['values']]
+    assert list(indexed_tax_rows(sheet, 'payroll')) == [3]
+    delete_tax_payment(book, '2026-11', 2, version)
+    book.batch_update.assert_called_once()

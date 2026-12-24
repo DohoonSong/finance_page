@@ -740,6 +740,7 @@ const taxRuleLabels={
  pension_credit:'연금계좌', education_credit:'교육비', donation_credit:'기부금',
  insurance_credit:'보험료', medical_credit:'의료비', rent_credit:'월세액',
 };
+const religiousDonationBasis='적격 종교단체 일반기부금(십일조·헌금)만 낸 경우, 공제 대상 기부금 한도는 근로소득금액(총급여액 − 근로소득공제)에서 특례기부금을 뺀 금액의 10%입니다. 종교단체 외 일반기부금도 있으면 별도 합산 한도를 적용합니다. (소득세법 제59조의4 제4항 제2호 가목)';
 const taxRuleBasis={
  earned_income_deduction:'총급여 구간과 구간별 초과액', income_tax:'과세표준 구간과 구간별 초과액',
  personal_deduction:'본인과 공제 대상 가족 인원', housing_savings:'총급여로 자격 판단 · 적격 저축 납입액에 적용',
@@ -749,7 +750,7 @@ const taxRuleBasis={
  traditional_transit:'적격 전통시장·대중교통 사용액', culture_spending:'총급여로 자격 판단 · 적격 문화체육 사용액', card_cap:'총급여 구간별 한도',
  card_additional_cap:'총급여 구간별 한도', earned_credit_low:'산출세액 구간', earned_credit_high:'산출세액 구간',
  earned_credit_cap:'총급여 구간별 상한', pension_credit:'총급여로 세율 구간 결정 · 적격 연금계좌 납입액에 적용',
- education_credit:'적격 교육비 지출액', donation_credit:'적격 기부금 · 근로소득액으로 한도 계산',
+ education_credit:'적격 교육비 지출액', donation_credit:religiousDonationBasis,
  insurance_credit:'적격 보장성 보험료', medical_credit:'총급여 기준 문턱을 넘는 적격 의료비',
  rent_credit:'적격 월세액',
 };
@@ -901,7 +902,7 @@ function taxEstimateLabel(key,label,summary,rules,inputs,canEdit) {
     taxRangeLabel(rules,['earned_credit_cap'],'한도 적용 총급여액'),
     taxRangeLabel(rules,['earned_credit_low','earned_credit_high'],'공제율 적용 산출세액'),
    ].filter(Boolean).join(' / ')],['연금계좌',credits.pension_account,taxRangeLabel(rules,['pension_credit'],'총급여액'),'pension_account'],
-   ['교육비',credits.education,'','education'],['기부금',credits.donation,'','donation'],
+   ['교육비',credits.education,'','education'],['기부금',credits.donation,religiousDonationBasis,'donation'],
    ['보험료',credits.insurance,'','insurance'],['의료비',credits.medical,'','medical'],['월세액',credits.rent,'','rent']],
  };
  const rows=breakdowns[key];

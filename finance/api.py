@@ -18,7 +18,7 @@ from .services import (CATEGORY_TABLES, CLOSING_ACCOUNT_DETAIL, CLOSING_LOAN_TOT
 from .store import GoogleSheets, operation
 from .tax_settlement import delete_tax_payment, edit_tax_annual, edit_tax_month, load_tax_year
 
-from .withholding import SALARY_ESTIMATE_FIELDS, SALARY_ESTIMATE_YEARS, estimate_monthly_salary
+from .withholding import SALARY_ESTIMATE_FIELDS, SALARY_ESTIMATE_YEARS, SALARY_OVERTIME_DIVISOR, estimate_monthly_salary
 
 bp = Blueprint('api', __name__, url_prefix='/api/v1')
 RESOURCES = {'accounts': 'accounts', 'asset-items': 'asset_items', 'budgets': 'budget_items', 'recurring-items': 'recurring_items', 'asset-snapshots': 'asset_snapshots', 'liabilities': 'liabilities', 'liability-snapshots': 'liability_snapshots', 'holdings': 'holdings', 'dividends': 'dividends', 'realized-gains': 'realized_gains'}
@@ -113,12 +113,13 @@ def dividend_batch():
 def tax_settlement():
     year = selected_year()
     backend = repository().backend
-    if not isinstance(backend, GoogleSheets):
-        return ok({'year': year, 'payroll': [], 'activity': [], 'rules': [], 'summary': None, 'salary_estimate_years': SALARY_ESTIMATE_YEARS})
-    data = load_tax_year(backend.book, year)
-    data['salary_estimate_years'] = SALARY_ESTIMATE_YEARS
-    if re.fullmatch(r'[A-Za-z0-9_-]+', backend.spreadsheet_id):
-        data['database_url'] = f'https://docs.google.com/spreadsheets/d/{backend.spreadsheet_id}/edit'
+    if isinstance(backend, GoogleSheets):
+        data = load_tax_year(backend.book, year)
+        if re.fullmatch(r'[A-Za-z0-9_-]+', backend.spreadsheet_id):
+            data['database_url'] = f'https://docs.google.com/spreadsheets/d/{backend.spreadsheet_id}/edit'
+    else:
+        data = {'year': year, 'payroll': [], 'activity': [], 'rules': [], 'summary': None}
+    data.update(salary_estimate_years=SALARY_ESTIMATE_YEARS, salary_overtime_divisor=SALARY_OVERTIME_DIVISOR)
     return ok(data)
 
 

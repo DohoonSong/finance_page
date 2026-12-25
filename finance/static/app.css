@@ -398,3 +398,13 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
  clip-path: inset(50%);
  white-space: nowrap;
 }
+
+#tax-salary-estimate .form-grid { gap: .65rem .85rem; }
+#tax-salary-estimate input, #tax-salary-estimate select { padding: .4rem .55rem; }
+#salary-overtime { background: var(--soft); }
+@media (min-width: 540px) {
+ #tax-salary-estimate .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 1000px) {
+ #tax-salary-estimate .form-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

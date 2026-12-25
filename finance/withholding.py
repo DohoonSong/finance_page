@@ -64,10 +64,12 @@ def apply_withholding_estimates(payroll, family_count):
             row.update(withholding_base=gross, estimated_income_tax=difference, estimated_local_tax=local_difference)
             income = next_income
 
-SALARY_ESTIMATE_YEARS = ('2024', '2025', '2026')
+SALARY_ESTIMATE_YEARS = ('2024', '2025', '2026', '2027')
+
+SALARY_OVERTIME_DIVISOR = 8
 
 SALARY_ESTIMATE_FIELDS = (
-    'base_salary', 'overtime_pay', 'other_pay', 'tax_free_meals',
+    'base_salary', 'other_pay', 'tax_free_meals',
     'national_pension', 'health_insurance', 'long_term_care', 'employment_insurance',
     'health_adjustment', 'care_adjustment', 'company_loan_deduction',
 )
@@ -75,7 +77,7 @@ SALARY_ESTIMATE_FIELDS = (
 
 def estimate_monthly_salary(year, family_count, amounts):
     if year not in SALARY_ESTIMATE_YEARS:
-        raise AppError('급여 예상 연도는 2024~2026년 중에서 선택하세요.', 422)
+        raise AppError('급여 예상 연도는 2024~2027년 중에서 선택하세요.', 422)
     if type(family_count) is not int or not 1 <= family_count <= 11:
         raise AppError('공제대상가족 수를 1~11명으로 입력하세요.', 422)
     for field in SALARY_ESTIMATE_FIELDS:
@@ -83,14 +85,16 @@ def estimate_monthly_salary(year, family_count, amounts):
         minimum = -9_000_000_000_000 if field in ('health_adjustment', 'care_adjustment') else 0
         if type(value) is not int or not minimum <= value <= 9_000_000_000_000:
             raise AppError('급여와 차감 항목 금액을 원 단위 정수로 입력하세요.', 422)
-    gross = sum(amounts[field] for field in SALARY_ESTIMATE_FIELDS[:3])
+    overtime = (amounts['base_salary'] + SALARY_OVERTIME_DIVISOR // 2) // SALARY_OVERTIME_DIVISOR
+    gross = amounts['base_salary'] + overtime + amounts['other_pay']
     income_tax, local_tax = monthly_withholding(gross, family_count)
-    insurance = sum(amounts[field] for field in SALARY_ESTIMATE_FIELDS[4:10])
+    insurance = sum(amounts[field] for field in SALARY_ESTIMATE_FIELDS[3:9])
     deductions = insurance + income_tax + local_tax + amounts['company_loan_deduction']
     return {
         'year': year,
         'withholding_reference': '2026년 3월 간이세액표',
         'gross_pay': gross,
+        'overtime_pay': overtime,
         'insurance_total': insurance,
         'income_tax': income_tax,
         'local_income_tax': local_tax,

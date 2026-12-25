@@ -44,6 +44,16 @@ def test_pages(client, page):
     settings_link = 'class="topbar-settings" href="/settings"'
     assert settings_link in topbar
     assert (settings_link + ' aria-current="page"' in topbar) == (page == 'settings')
+    segments, menu = sidebar.split('<nav class="workspace-pages"', 1)
+    assert 'href="/budgets"' in segments and 'href="/assets"' in segments
+    asset_pages = ('assets', 'investments', 'dividends', 'history', 'tax')
+    budget_pages = ('budgets', 'actuals')
+    for route in asset_pages:
+        assert (f'href="/{route}"' in menu) == (page in asset_pages)
+    for route in budget_pages:
+        assert (f'href="/{route}"' in menu) == (page not in asset_pages)
+    assert ('href="/assets" aria-current="true"' in segments) == (page in asset_pages)
+    assert ('href="/budgets" aria-current="true"' in segments) == (page in budget_pages)
 
 
 @pytest.mark.parametrize('path', ['/dashboard?month=2026-10', '/accounts', '/budgets?month=2026-10', '/budget-summary?month=2026-10', '/assets?date=2026-10-31', '/liabilities', '/holdings', '/portfolio-summary', '/dividends?year=2026', '/dividend-summary?year=2026', '/closings', '/closings/2026-10', '/net-worth/history', '/tax-settlement?year=2026', '/settings', '/backup'])

@@ -408,3 +408,36 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
 @media (min-width: 1000px) {
  #tax-salary-estimate .form-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+
+.sidebar .workspace-switcher {
+ display: flex;
+ flex: 0 0 auto;
+ overflow: auto;
+ gap: .2rem;
+ margin: 1.5rem 0 .6rem;
+ padding: .25rem;
+ border: 1px solid var(--line);
+ border-radius: 9px;
+}
+.workspace-segment {
+ flex: 1 0 auto;
+ padding: .45rem .3rem;
+ border-radius: 6px;
+ color: var(--ink);
+ font-size: .79rem;
+ font-weight: 600;
+ text-align: center;
+ text-decoration: none;
+ white-space: nowrap;
+}
+.workspace-segment:hover, .workspace-segment[aria-current="true"] {
+ background: var(--soft);
+ color: var(--accent);
+}
+.workspace-pages .separate-workspace { border-top: 1px solid var(--line); border-radius: 0 0 8px 8px; }
+@media (max-width: 700px) {
+ .sidebar .workspace-switcher { margin-top: .8rem; }
+ .sidebar .workspace-pages { margin-top: 0; }
+ .workspace-pages .separate-workspace { border-top: 0; border-inline-start: 1px solid var(--line); }
+}

@@ -64,6 +64,8 @@ def apply_withholding_estimates(payroll, family_count):
             row.update(withholding_base=gross, estimated_income_tax=difference, estimated_local_tax=local_difference)
             income = next_income
 
+SALARY_ESTIMATE_YEARS = ('2024', '2025', '2026')
+
 SALARY_ESTIMATE_FIELDS = (
     'base_salary', 'overtime_pay', 'other_pay', 'tax_free_meals',
     'national_pension', 'health_insurance', 'long_term_care', 'employment_insurance',
@@ -72,8 +74,8 @@ SALARY_ESTIMATE_FIELDS = (
 
 
 def estimate_monthly_salary(year, family_count, amounts):
-    if year != '2026':
-        raise AppError('2026년 간이세액표만 등록되어 있습니다.', 422)
+    if year not in SALARY_ESTIMATE_YEARS:
+        raise AppError('급여 예상 연도는 2024~2026년 중에서 선택하세요.', 422)
     if type(family_count) is not int or not 1 <= family_count <= 11:
         raise AppError('공제대상가족 수를 1~11명으로 입력하세요.', 422)
     for field in SALARY_ESTIMATE_FIELDS:
@@ -86,6 +88,8 @@ def estimate_monthly_salary(year, family_count, amounts):
     insurance = sum(amounts[field] for field in SALARY_ESTIMATE_FIELDS[4:10])
     deductions = insurance + income_tax + local_tax + amounts['company_loan_deduction']
     return {
+        'year': year,
+        'withholding_reference': '2026년 3월 간이세액표',
         'gross_pay': gross,
         'insurance_total': insurance,
         'income_tax': income_tax,

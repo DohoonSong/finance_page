@@ -35,9 +35,14 @@ def test_salary_estimate_uses_taxable_pay_and_editable_insurance_in_read_only_mo
     path = '/tax-settlement/salary-estimate'
     response = send(path, payload)
     assert response.status_code == 200
-    assert response.json['data'] == dict(gross_pay=2_000_000, insurance_total=186_000,
+    assert response.json['data'] == dict(year='2026', withholding_reference='2026년 3월 간이세액표',
+                                         gross_pay=2_000_000, insurance_total=186_000,
                                          income_tax=14_750, local_income_tax=1_470,
                                          total_deductions=232_220, net_pay=1_967_780)
+    for year in ('2024', '2025'):
+        historical = send(path, {**payload, 'year': year})
+        assert historical.status_code == 200
+        assert historical.json['data'] == {**response.json['data'], 'year': year}
     assert send(path, {**payload, 'year': '2027'}).status_code == 422
     assert send(path, {**payload, 'family_count': 12}).status_code == 422
     assert send(path, {**payload, 'national_pension': -1}).status_code == 422

@@ -944,9 +944,9 @@ function taxReferenceSummary(activity,summary) {
   ${summaryTable('구분',groups)}
   ${summaryTable('참고 항목',taxActivityFields.map(key=>[taxLabels[key],[key]]))}</details>`;
 }
-function taxSalaryEstimate(year,month,payroll,withholding) {
+function taxSalaryEstimate(year,month,payroll,withholding,years) {
  const title='월급 실수령액 예상';
- if (year!=='2026') return panel(title,'<p class="caption">2026년 간이세액표만 등록되어 있습니다.</p>');
+ const selectedYear=years.includes(year)?year:years.at(-1);
  const previous=payroll.filter(row=>row.payment_type==='regular' && row.month<=month)
   .sort((a,b)=>b.month.localeCompare(a.month))[0];
  const adjustments=['health_adjustment','care_adjustment'];
@@ -959,14 +959,16 @@ function taxSalaryEstimate(year,month,payroll,withholding) {
   ${keys.map(key=>`<label>${taxLabels[key]} (원)<input type="number" name="${key}" step="1"
    min="${adjustments.includes(key)?-9000000000000:0}" max="9000000000000"
    value="${esc(adjustments.includes(key)?0:previous?.[key] ?? 0)}" required></label>`).join('')}</div></fieldset>`).join('');
- return panel(title,`<form id="tax-salary-estimate" data-year="${esc(year)}">
+ return panel(title,`<form id="tax-salary-estimate">
+  <label>계산 연도<select name="year">${years.map(option=>
+   `<option value="${esc(option)}" ${option===selectedYear?'selected':''}>${esc(option)}년</option>`).join('')}</select></label>
   ${fields}
   <label>공제대상가족 수 (본인 포함)<input type="number" name="family_count" required min="1" max="11"
    value="${withholding?.family_count ?? 1}"></label>
   <button type="submit" class="primary">예상액 계산</button>
   <div data-salary-result aria-live="polite"></div>
  </form>`,'',`${previous?previous.month+' 정기급여를 시작값으로 불러왔습니다.':'급여와 보험료를 입력하세요.'}
-  보험료와 기타 차감은 직접 조정할 수 있습니다. 건보·요양 정산의 시작값은 0원입니다. 소득세와 지방소득세는 비과세 식대를 제외한 총급여에 2026년 3월 간이세액표, 원천징수 100%를 적용합니다. 자녀별 추가 차감은 적용하지 않습니다.`);
+  보험료와 기타 차감은 직접 조정할 수 있습니다. 건보·요양 정산의 시작값은 0원입니다. 소득세와 지방소득세는 비과세 식대를 제외한 총급여에 2026년 3월 간이세액표, 원천징수 100%를 적용합니다. 2024·2025년은 해당 연도 표가 등록될 때까지 이 표로 참고 계산합니다. 자녀별 추가 차감은 적용하지 않습니다.`);
 }
 async function calculateTaxSalary(form) {
  const button=$('[type="submit"]',form);
@@ -974,12 +976,13 @@ async function calculateTaxSalary(form) {
  button.disabled=true;
  result.textContent='계산 중…';
  try {
-  const amounts=Object.fromEntries([...new FormData(form)].map(([key,value])=>[key,Number(value)]));
-  const estimate=await api('/tax-settlement/salary-estimate','POST',{year:form.dataset.year,...amounts});
+  const fields=Object.fromEntries([...new FormData(form)].map(([key,value])=>[key,key==='year'?value:Number(value)]));
+  const estimate=await api('/tax-settlement/salary-estimate','POST',fields);
   const rows=[['총급여',estimate.gross_pay],['4대보험 합계 (정산 포함)',estimate.insurance_total],
    ['예상 소득세',estimate.income_tax],['예상 지방소득세',estimate.local_income_tax],
    ['총 차감액',estimate.total_deductions],['예상 차감지급총액',estimate.net_pay]];
-  result.innerHTML=`<dl class="tax-amount-details">${rows.map(([label,amount])=>
+  result.innerHTML=`<p class="caption">${esc(estimate.year)}년 예상 · ${esc(estimate.withholding_reference)} 적용</p>
+   <dl class="tax-amount-details">${rows.map(([label,amount])=>
    `<div><dt>${label}</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>`;
  } catch (error) {
   result.textContent=error.message;
@@ -1025,7 +1028,7 @@ function taxPage(data, selectedMonth) {
  return panel(year+'년 연말정산 예상',estimate,method_url && /^https:\/\//i.test(method_url)
   ?`<a href="${esc(method_url)}" target="_blank" rel="noopener noreferrer">국세청 계산 순서</a>`:'',
   `정기급여 ${regularMonths.size}/12개월 입력 · ${annual_inputs_available?'연간 입력 반영':'연간 추가 공제 입력 없음'} · 양수는 환급, 음수는 추가 납부입니다. 지출 공제의 자격은 별도로 확인해야 합니다.`)
-  +taxSalaryEstimate(year,selectedMonth,payroll,withholding)
+  +taxSalaryEstimate(year,selectedMonth,payroll,withholding,data.salary_estimate_years)
   +panel('월별 급여명세',taxReferenceSummary(activity,summary)+exclusionNote+monthly,withholding
    ?`<a href="${esc(withholding.source_url)}" target="_blank" rel="noopener noreferrer">간이세액표 근거</a>`:'',withholding
    ?`2026년 3월 기준 간이세액표 · 공제대상가족 ${withholding.family_count}명(본인 포함) · 원천징수 100%. 별도지급은 당월 급여에 합산한 세액의 증가분입니다. 자녀별 추가 차감은 적용하지 않습니다.`:'')

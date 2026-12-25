@@ -34,11 +34,16 @@ def test_csrf_and_logout(client, send):
     assert client.get('/dashboard').headers['X-Frame-Options'] == 'DENY'
 
 
-@pytest.mark.parametrize('page', ['dashboard', 'budgets', 'actuals', 'assets', 'investments', 'dividends', 'history', 'tax', 'settings'])
+@pytest.mark.parametrize('page', ['dashboard', 'budgets', 'actuals', 'assets', 'investments', 'dividends', 'history', 'tax', 'maple-bosses', 'settings'])
 def test_pages(client, page):
     r = client.get('/' + page)
     assert r.status_code == 200
     assert 'csrf-token' in r.text
+    sidebar, topbar = r.text.split('</aside>', 1)
+    assert 'href="/settings"' not in sidebar
+    settings_link = 'class="topbar-settings" href="/settings"'
+    assert settings_link in topbar
+    assert (settings_link + ' aria-current="page"' in topbar) == (page == 'settings')
 
 
 @pytest.mark.parametrize('path', ['/dashboard?month=2026-10', '/accounts', '/budgets?month=2026-10', '/budget-summary?month=2026-10', '/assets?date=2026-10-31', '/liabilities', '/holdings', '/portfolio-summary', '/dividends?year=2026', '/dividend-summary?year=2026', '/closings', '/closings/2026-10', '/net-worth/history', '/tax-settlement?year=2026', '/settings', '/backup'])

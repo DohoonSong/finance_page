@@ -264,10 +264,27 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
  width: 9rem;
  padding: .3rem .45rem;
 }
+.topbar-settings {
+ display: inline-flex;
+ align-items: center;
+ justify-content: center;
+ flex-shrink: 0;
+ gap: .3rem;
+ padding: .45rem .55rem;
+ min-height: 2.25rem;
+ border-radius: 8px;
+ text-decoration: none;
+ white-space: nowrap;
+}
+.topbar-settings:hover, .topbar-settings[aria-current="page"] { background: var(--soft); }
 @media (max-width: 700px) {
  .topbar { gap: .5rem; height: auto; min-height: 50px; padding: .35rem .75rem; }
- .topbar-actions { gap: .45rem; }
+ .topbar-actions { gap: .45rem; flex-wrap: wrap; }
  .topbar .badge { display: none; }
+}
+@media (max-width: 420px) {
+ .topbar-breadcrumb { display: none; }
+ .topbar-actions { margin-left: auto; }
 }
 
 .tax-estimate tbody th {

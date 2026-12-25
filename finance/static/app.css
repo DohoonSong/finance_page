@@ -350,3 +350,34 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
 #tax-salary-estimate { display: grid; gap: 1rem; justify-items: start; }
 #tax-salary-estimate fieldset { width: 100%; min-inline-size: 0; border: 1px solid var(--line); border-radius: 8px; }
 #tax-salary-estimate [data-salary-result] { width: 100%; }
+
+
+@media (min-width: 701px) {
+ .sidebar { overflow-y: auto; }
+ .sidebar nav { min-height: 0; overflow-y: auto; }
+ .sidebar .brand, .sidebar .nav-label, .sidebar-bottom { flex-shrink: 0; }
+}
+.page-tabs {
+ display: flex;
+ gap: .35rem;
+ overflow-x: auto;
+ border-bottom: 1px solid var(--line);
+ margin-bottom: 1rem;
+ padding: .25rem;
+}
+.page-tabs button { flex: 0 0 auto; white-space: nowrap; }
+.page-tabs button[aria-selected="true"] {
+ color: var(--accent);
+ background: var(--soft);
+ border-color: var(--accent);
+}
+.page-tab-panel > .panel > .panel-head h2 {
+ position: absolute;
+ width: 1px;
+ height: 1px;
+ padding: 0;
+ margin: -1px;
+ overflow: hidden;
+ clip-path: inset(50%);
+ white-space: nowrap;
+}

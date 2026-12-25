@@ -119,6 +119,38 @@ function message(text, error=false) { const el=$('#message'); el.textContent=tex
 const button = (resource, text) => `<button data-add="${resource}" ${writable?'':'disabled'}>${esc(text || '+ '+titles[resource])}</button>`;
 const empty = (text='아직 기록이 없습니다. 첫 항목을 추가해 시작하세요.') => `<div class="empty"><div class="empty-icon">＋</div>${esc(text)}</div>`;
 function panel(title, content, actions='', description='', headingDetail='') { return `<section class="panel"><div class="panel-head"><div>${headingDetail?`<div class="panel-title-with-detail"><h2>${esc(title)}</h2><strong>${esc(headingDetail)}</strong></div>`:`<h2>${esc(title)}</h2>`}${description?`<p class="caption">${esc(description)}</p>`:''}</div><div class="actions">${actions}</div></div>${content}</section>`; }
+let activePageTab;
+function pageTabs(label,tabs) {
+ const active=tabs.some(([id])=>id===activePageTab)?activePageTab:tabs[0][0];
+ const buttons=tabs.map(([id,title])=>`<button type="button" role="tab" id="tab-${id}"
+  aria-controls="panel-${id}" aria-selected="${id===active}" tabindex="${id===active?0:-1}">${esc(title)}</button>`);
+ const panels=tabs.map(([id,,content])=>`<div class="page-tab-panel" role="tabpanel" id="panel-${id}"
+  aria-labelledby="tab-${id}" tabindex="0" ${id===active?'':'hidden'}>${content}</div>`);
+ return `<div class="page-tabs" role="tablist" aria-label="${esc(label)}">${buttons.join('')}</div>${panels.join('')}`;
+}
+function selectPageTab(selected) {
+ for (const tab of selected.parentElement.querySelectorAll('[role="tab"]')) {
+  const active=tab===selected;
+  tab.setAttribute('aria-selected',String(active));
+  tab.tabIndex=active?0:-1;
+  document.getElementById(tab.getAttribute('aria-controls')).hidden=!active;
+ }
+ activePageTab=selected.id.slice('tab-'.length);
+ selected.focus();
+}
+workspace.addEventListener('keydown',event=>{
+ const tab=event.target.closest('.page-tabs [role="tab"]');
+ if (!tab) return;
+ const tabs=[...tab.parentElement.querySelectorAll('[role="tab"]')];
+ const index=tabs.indexOf(tab);
+ const next={
+  ArrowLeft:(index-1+tabs.length)%tabs.length, ArrowRight:(index+1)%tabs.length,
+  Home:0, End:tabs.length-1,
+ }[event.key];
+ if (next===undefined) return;
+ event.preventDefault();
+ selectPageTab(tabs[next]);
+});
 function card(title, value, hint, highlight=false) { return `<article class="card ${highlight?'highlight':''}"><p class="card-label">${esc(title)}</p><div class="metric">${esc(value)}</div><span class="caption">${esc(hint)}</span></article>`; }
 function display(row,key) {
  if (key==='income_share' || key==='budget_ratio') return percentage(row[key]);
@@ -682,19 +714,23 @@ function budgetPage({rows, recurring, summary}) {
  const incomeRows=rows.filter(row=>row.flow_type==='income')
   .map(row=>({...row,income_share:incomeShare(row.amount,income)}));
  const expenseTotals=budgetCategoryTotals(rows.filter(isBudgetOutflow),income);
- let html=budgetSpendingComposition(rows,summary);
- html+=panel('수입 항목',table(incomeRows,masked?['category','item','income_share']:['category','item','amount','income_share','note'],masked?null:'budgets'),
+ const composition=budgetSpendingComposition(rows,summary);
+ const incomePanel=panel('수입 항목',table(incomeRows,masked?['category','item','income_share']:['category','item','amount','income_share','note'],masked?null:'budgets'),
   masked?'':`<button data-add="budgets" data-flow-type="income" ${writable?'':'disabled'}>+ 수입</button>`,
   `수입 합계 ${budgetValue(income,income)}`);
- html+=panel('월별 예산 항목',table(expenseTotals,masked?['category','income_share']:['category','amount','income_share']),'',
+ const overview=panel('월별 예산 항목',table(expenseTotals,masked?['category','income_share']:['category','amount','income_share']),'',
   '소비·투자 배분·원금 상환의 수입 대비 비중입니다. 계좌 이체는 상세에서 확인할 수 있습니다.');
- html+=panel('상세 예산 항목',`<div id="budget-filters">${budgetFilterButtons(rows)}</div><div id="budget-details">${budgetDetailTable(rows,income)}</div>`,
+ const detail=panel('상세 예산 항목',`<div id="budget-filters">${budgetFilterButtons(rows)}</div><div id="budget-details">${budgetDetailTable(rows,income)}</div>`,
   masked?'':`<button data-action="copy" ${writable?'':'disabled'}>다른 월에서 복사</button><button data-action="load-template" ${writable && !rows.length?'':'disabled'}>반복 예산 불러오기</button>${button('budgets')}`,
   masked?'':'2차 금액은 직접 입력한 금액과 3차 항목의 합계입니다. 기존 금액을 나눌 때는 2차 금액도 함께 조정하세요.');
  const repeatRows=recurring.map(row=>({...row,income_share:row.flow_type==='transfer'?null:incomeShare(row.amount,income)}));
- html+=panel('반복 예산 템플릿',table(repeatRows,['category','category_2','category_3','item','flow_type','day',...(masked?[]:['amount']),'income_share','start_month','end_month','active'],masked?null:'recurring-items'),
+ const template=panel('반복 예산 템플릿',table(repeatRows,['category','category_2','category_3','item','flow_type','day',...(masked?[]:['amount']),'income_share','start_month','end_month','active'],masked?null:'recurring-items'),
   masked?'':`<button data-action="save-template" ${writable && rows.length?'':'disabled'}>현재 월 예산 복사</button>`+button('recurring-items'),masked?'선택 월의 예산 수입을 기준으로 표시합니다. 월 예산에는 자동으로 더하지 않습니다.':'반복 항목은 템플릿으로 저장됩니다. 월 예산에는 자동으로 더하지 않습니다.');
- return html;
+ return pageTabs('월별 예산 세부 메뉴',[
+  ['composition','소비 구성',composition],['income','수입 항목',incomePanel],
+  ['overview','월별 예산 항목',overview],['details','상세 예산 항목',detail],
+  ['recurring','반복 예산 템플릿',template],
+ ]);
 }
 percentToggle?.addEventListener('change',()=>{
  if (page==='budgets' && budgetView) renderBudgetPage();
@@ -1025,16 +1061,19 @@ function taxPage(data, selectedMonth) {
    ${payments.length?taxTable(payments,paymentFields,Boolean(writable && database_url)):'<p class="caption">급여 기록이 없습니다.</p>'}
    ${reference.length?`<h3>월별 참고 항목</h3>${taxTable(reference,taxActivityFields)}`:''}</details>`;
  }).join('');
- return panel(year+'년 연말정산 예상',estimate,method_url && /^https:\/\//i.test(method_url)
+ const estimatePanel=panel(year+'년 연말정산 예상',estimate,method_url && /^https:\/\//i.test(method_url)
   ?`<a href="${esc(method_url)}" target="_blank" rel="noopener noreferrer">국세청 계산 순서</a>`:'',
-  `정기급여 ${regularMonths.size}/12개월 입력 · ${annual_inputs_available?'연간 입력 반영':'연간 추가 공제 입력 없음'} · 양수는 환급, 음수는 추가 납부입니다. 지출 공제의 자격은 별도로 확인해야 합니다.`)
-  +taxSalaryEstimate(year,selectedMonth,payroll,withholding,data.salary_estimate_years)
-  +panel('월별 급여명세',taxReferenceSummary(activity,summary)+exclusionNote+monthly,withholding
+  `정기급여 ${regularMonths.size}/12개월 입력 · ${annual_inputs_available?'연간 입력 반영':'연간 추가 공제 입력 없음'} · 양수는 환급, 음수는 추가 납부입니다. 지출 공제의 자격은 별도로 확인해야 합니다.`);
+ const salary=taxSalaryEstimate(year,selectedMonth,payroll,withholding,data.salary_estimate_years);
+ const statements=panel('월별 급여명세',taxReferenceSummary(activity,summary)+exclusionNote+monthly,withholding
    ?`<a href="${esc(withholding.source_url)}" target="_blank" rel="noopener noreferrer">간이세액표 근거</a>`:'',withholding
-   ?`2026년 3월 기준 간이세액표 · 공제대상가족 ${withholding.family_count}명(본인 포함) · 원천징수 100%. 별도지급은 당월 급여에 합산한 세액의 증가분입니다. 자녀별 추가 차감은 적용하지 않습니다.`:'')
-
-  +panel('공제·세율 기준',taxRuleGroups(rules,summary),database_url
+   ?`2026년 3월 기준 간이세액표 · 공제대상가족 ${withholding.family_count}명(본인 포함) · 원천징수 100%. 별도지급은 당월 급여에 합산한 세액의 증가분입니다. 자녀별 추가 차감은 적용하지 않습니다.`:'');
+ const standards=panel('공제·세율 기준',taxRuleGroups(rules,summary),database_url
    ?`<a href="${esc(database_url)}" target="_blank" rel="noopener noreferrer">Google Sheets에서 기준 관리</a>`:'','선택한 귀속연도의 Google Sheets 기준으로 계산합니다. 굵은 행은 이번 계산에 적용한 기준입니다. 카드 추가공제는 전통시장·대중교통과 총급여 요건을 충족한 문화체육 사용액을 반영합니다. 자녀에 따른 일반한도 가산은 반영하지 않습니다.');
+ return pageTabs('연말정산 세부 메뉴',[
+  ['tax-estimate',year+'년 연말정산 예상',estimatePanel],['salary','월급 실수령액 예상',salary],
+  ['statements','월별 급여명세',statements],['standards','공제·세율 기준',standards],
+ ]);
 }
 function openTaxAnnual(field) {
  const input=taxView?.annual_fields?.[field];
@@ -1784,6 +1823,10 @@ function changeFilter(key,value) {
 }
 workspace.addEventListener('click',async e=>{
  const el=e.target.closest('button');if(!el || el.disabled)return;
+ if (el.matches('.page-tabs [role="tab"]')) {
+  selectPageTab(el);
+  return;
+ }
  if (el.dataset.mapleCharacter) {
   if (mapleSaving || workspace.hasAttribute('aria-busy')) return;
   mapleCharacter=el.dataset.mapleCharacter;

@@ -6,6 +6,8 @@ from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
 
+from .schema import AppError
+
 TABLE_SOURCE = 'https://docs.google.com/spreadsheets/d/131JX0RtRb7xOswsZ727c6MoOh7fmDGI7GBHC4i5jtyc/edit#gid=1206832174'
 # Lower threshold (KRW), fixed amount above the 10 million KRW tax, marginal rate in basis points.
 HIGH_PAY_BANDS = (
@@ -61,3 +63,33 @@ def apply_withholding_estimates(payroll, family_count):
             local_difference = (abs(difference) // 100 * 10) * (-1 if difference < 0 else 1)
             row.update(withholding_base=gross, estimated_income_tax=difference, estimated_local_tax=local_difference)
             income = next_income
+
+SALARY_ESTIMATE_FIELDS = (
+    'base_salary', 'overtime_pay', 'other_pay', 'tax_free_meals',
+    'national_pension', 'health_insurance', 'long_term_care', 'employment_insurance',
+    'health_adjustment', 'care_adjustment', 'company_loan_deduction',
+)
+
+
+def estimate_monthly_salary(year, family_count, amounts):
+    if year != '2026':
+        raise AppError('2026년 간이세액표만 등록되어 있습니다.', 422)
+    if type(family_count) is not int or not 1 <= family_count <= 11:
+        raise AppError('공제대상가족 수를 1~11명으로 입력하세요.', 422)
+    for field in SALARY_ESTIMATE_FIELDS:
+        value = amounts.get(field)
+        minimum = -9_000_000_000_000 if field in ('health_adjustment', 'care_adjustment') else 0
+        if type(value) is not int or not minimum <= value <= 9_000_000_000_000:
+            raise AppError('급여와 차감 항목 금액을 원 단위 정수로 입력하세요.', 422)
+    gross = sum(amounts[field] for field in SALARY_ESTIMATE_FIELDS[:3])
+    income_tax, local_tax = monthly_withholding(gross, family_count)
+    insurance = sum(amounts[field] for field in SALARY_ESTIMATE_FIELDS[4:10])
+    deductions = insurance + income_tax + local_tax + amounts['company_loan_deduction']
+    return {
+        'gross_pay': gross,
+        'insurance_total': insurance,
+        'income_tax': income_tax,
+        'local_income_tax': local_tax,
+        'total_deductions': deductions,
+        'net_pay': gross + amounts['tax_free_meals'] - deductions,
+    }

@@ -1,4 +1,4 @@
-from finance.withholding import apply_withholding_estimates, monthly_withholding
+from finance.withholding import SALARY_ESTIMATE_FIELDS, apply_withholding_estimates, monthly_withholding
 
 
 def test_monthly_withholding_uses_lower_inclusive_bands_and_family_column():
@@ -23,3 +23,21 @@ def test_extra_payments_are_incremental_in_sheet_order_with_local_tax_per_paymen
     assert second['estimated_income_tax'] == monthly_withholding(2_020_000, 1)[0] - 19_520
     assert second['estimated_local_tax'] == second['estimated_income_tax'] // 100 * 10
     assert 'estimated_income_tax' not in missing
+
+def test_salary_estimate_uses_taxable_pay_and_editable_insurance_in_read_only_mode(app, send):
+    app.config['WRITES_ENABLED'] = False
+    amounts = dict.fromkeys(SALARY_ESTIMATE_FIELDS, 0)
+    amounts.update(base_salary=1_900_000, overtime_pay=90_000, other_pay=10_000,
+                   tax_free_meals=200_000, national_pension=90_000, health_insurance=70_000,
+                   long_term_care=9_000, employment_insurance=18_000, care_adjustment=-1_000,
+                   company_loan_deduction=30_000)
+    payload = dict(year='2026', family_count=2, **amounts)
+    path = '/tax-settlement/salary-estimate'
+    response = send(path, payload)
+    assert response.status_code == 200
+    assert response.json['data'] == dict(gross_pay=2_000_000, insurance_total=186_000,
+                                         income_tax=14_750, local_income_tax=1_470,
+                                         total_deductions=232_220, net_pay=1_967_780)
+    assert send(path, {**payload, 'year': '2027'}).status_code == 422
+    assert send(path, {**payload, 'family_count': 12}).status_code == 422
+    assert send(path, {**payload, 'national_pension': -1}).status_code == 422

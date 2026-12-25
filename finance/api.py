@@ -18,6 +18,8 @@ from .services import (CATEGORY_TABLES, CLOSING_ACCOUNT_DETAIL, CLOSING_LOAN_TOT
 from .store import GoogleSheets, operation
 from .tax_settlement import delete_tax_payment, edit_tax_annual, edit_tax_month, load_tax_year
 
+from .withholding import SALARY_ESTIMATE_FIELDS, estimate_monthly_salary
+
 bp = Blueprint('api', __name__, url_prefix='/api/v1')
 RESOURCES = {'accounts': 'accounts', 'asset-items': 'asset_items', 'budgets': 'budget_items', 'recurring-items': 'recurring_items', 'asset-snapshots': 'asset_snapshots', 'liabilities': 'liabilities', 'liability-snapshots': 'liability_snapshots', 'holdings': 'holdings', 'dividends': 'dividends', 'realized-gains': 'realized_gains'}
 
@@ -26,7 +28,7 @@ RESOURCES = {'accounts': 'accounts', 'asset-items': 'asset_items', 'budgets': 'b
 @login_required
 def protect():
     if request.method in ('POST', 'PATCH', 'DELETE'):
-        if not current_app.config['WRITES_ENABLED']:
+        if request.endpoint != 'api.tax_salary_estimate' and not current_app.config['WRITES_ENABLED']:
             raise AppError('현재 읽기 전용입니다. 운영 설정에서 쓰기를 활성화하세요.', 403, 'read_only')
         if not re.fullmatch(r'[A-Za-z0-9_-]{8,100}', request.headers.get('X-Request-ID', '')):
             raise AppError('8~100자 X-Request-ID 헤더가 필요합니다.', 400)
@@ -117,6 +119,12 @@ def tax_settlement():
     if re.fullmatch(r'[A-Za-z0-9_-]+', backend.spreadsheet_id):
         data['database_url'] = f'https://docs.google.com/spreadsheets/d/{backend.spreadsheet_id}/edit'
     return ok(data)
+
+
+@bp.post('/tax-settlement/salary-estimate')
+def tax_salary_estimate():
+    values = body(('year', 'family_count', *SALARY_ESTIMATE_FIELDS))
+    return ok(estimate_monthly_salary(values.get('year'), values.get('family_count'), values))
 
 
 @bp.patch('/tax-settlement/<month>')

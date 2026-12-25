@@ -345,3 +345,8 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
 
 .maple-hunting { width: fit-content; margin: .5rem 0; }
 .maple-hunting input { width: 6rem; }
+
+
+#tax-salary-estimate { display: grid; gap: 1rem; justify-items: start; }
+#tax-salary-estimate fieldset { width: 100%; min-inline-size: 0; border: 1px solid var(--line); border-radius: 8px; }
+#tax-salary-estimate [data-salary-result] { width: 100%; }

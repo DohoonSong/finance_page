@@ -256,6 +256,12 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
 }
 .closing-memo { white-space: pre-wrap; overflow-wrap: anywhere; }
 
+.topbar {
+ position: sticky;
+ top: 0;
+ z-index: 2;
+}
+.skip:focus { position: fixed; z-index: 3; }
 .topbar .shared-month-picker {
  min-width: 0;
  max-width: none;

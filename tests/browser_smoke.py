@@ -83,9 +83,10 @@ def main():
                     page.locator('[data-action=finalize]').click()
                     page.get_by_role('status').filter(has_text='월마감을 완료했습니다.').wait_for()
                     page.locator('#loading').wait_for(state='hidden')
-                    page.on('dialog', lambda dialog: dialog.accept())
-                    page.locator('[data-action=reopen]').click()
-                    page.get_by_role('status').filter(has_text='새 리비전으로 재개했습니다.').wait_for()
+                    page.locator('[data-action=preview]').click()
+                    page.locator('[data-action=finalize]').click()
+                    page.get_by_role('status').filter(has_text='월마감을 완료했습니다.').wait_for()
+                    page.get_by_role('row').filter(has_text='마감').last.wait_for()
                 assert not errors, errors
                 page.close()
             browser.close()

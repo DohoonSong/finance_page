@@ -47,3 +47,25 @@ def test_salary_estimate_uses_taxable_pay_and_editable_insurance_in_read_only_mo
     assert send(path, {**payload, 'family_count': 12}).status_code == 422
     assert send(path, {**payload, 'national_pension': -1}).status_code == 422
     assert send(path, {**payload, 'overtime_pay': 0}).status_code == 422
+
+
+def test_salary_snapshot_freezes_taxes_and_pension_rules_by_half(client, send, monkeypatch):
+    from finance.withholding import PENSION_PERIODS
+
+    path = '/tax-settlement/salary-snapshots'
+    payload = dict.fromkeys(SALARY_ESTIMATE_FIELDS, 0)
+    payload.update(year='2026', half='1', family_count=1, base_salary=2_000_000, pension_base=2_000_000)
+    first = send(path, payload, rid='salary-half-one')
+    assert first.status_code == 201
+    assert first.json['data']['pension_rule'] == [400_000, 6_370_000, 475]
+    assert send(path, payload, rid='salary-half-one').json['data'] == first.json['data']
+    assert send(path, {**payload, 'base_salary': 3_000_000}).status_code == 409
+    assert send(path, {**payload, 'half': '3'}).status_code == 422
+    second = send(path, {**payload, 'half': '2'})
+    assert second.status_code == 201
+    assert second.json['data']['pension_rule'] == [410_000, 6_590_000, 475]
+    monkeypatch.setitem(PENSION_PERIODS, '2026-1', (400_000, 6_370_000, 500))
+    year = client.get('/api/v1/tax-settlement?year=2026').json['data']
+    assert year['salary_snapshots']['2026-1'] == first.json['data']
+    assert year['pension_periods']['2026-1'][-1] == 500
+    assert 'salary_estimate/' not in client.get('/api/v1/settings').text

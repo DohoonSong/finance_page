@@ -66,6 +66,17 @@ def apply_withholding_estimates(payroll, family_count):
 
 SALARY_ESTIMATE_YEARS = ('2024', '2025', '2026', '2027')
 
+# Monthly standard-income limits change in July. Employee rates are basis points.
+PENSION_PERIODS = {
+    '2024-1': (370_000, 5_900_000, 450),
+    '2024-2': (390_000, 6_170_000, 450),
+    '2025-1': (390_000, 6_170_000, 450),
+    '2025-2': (400_000, 6_370_000, 450),
+    '2026-1': (400_000, 6_370_000, 475),
+    '2026-2': (410_000, 6_590_000, 475),
+    '2027-1': (410_000, 6_590_000, 500),
+}
+
 SALARY_OVERTIME_DIVISOR = 8
 
 SALARY_ESTIMATE_FIELDS = (

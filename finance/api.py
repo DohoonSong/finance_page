@@ -14,11 +14,11 @@ from .deployment import deployment_config, latest_branch_commit
 from .expense_events import selected_events, set_event
 from .maple_bosses import add_boss, current_week, save_character_plan, set_cleared, set_weekly_boss, set_weekly_boss_batch, weekly_checklist
 from .schema import AppError
-from .services import (CATEGORY_TABLES, CLOSING_ACCOUNT_DETAIL, CLOSING_LOAN_TOTAL, DIVIDEND_GROUPS, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, closing_balance_rows, copy_budget, create_dividend_batch, date_value, deposit_assets, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
+from .services import (CATEGORY_TABLES, CLOSING_ACCOUNT_DETAIL, CLOSING_LOAN_TOTAL, DIVIDEND_GROUPS, SALARY_SNAPSHOT_PREFIX, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, closing_balance_rows, copy_budget, create_dividend_batch, date_value, deposit_assets, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
 from .store import GoogleSheets, operation
 from .tax_settlement import delete_tax_payment, edit_tax_annual, edit_tax_month, load_tax_year
 
-from .withholding import SALARY_ESTIMATE_FIELDS, SALARY_ESTIMATE_YEARS, SALARY_OVERTIME_DIVISOR, estimate_monthly_salary
+from .withholding import PENSION_PERIODS, SALARY_ESTIMATE_FIELDS, SALARY_ESTIMATE_YEARS, SALARY_OVERTIME_DIVISOR, estimate_monthly_salary
 
 bp = Blueprint('api', __name__, url_prefix='/api/v1')
 RESOURCES = {'accounts': 'accounts', 'asset-items': 'asset_items', 'budgets': 'budget_items', 'recurring-items': 'recurring_items', 'asset-snapshots': 'asset_snapshots', 'liabilities': 'liabilities', 'liability-snapshots': 'liability_snapshots', 'holdings': 'holdings', 'dividends': 'dividends', 'realized-gains': 'realized_gains'}
@@ -119,7 +119,13 @@ def tax_settlement():
             data['database_url'] = f'https://docs.google.com/spreadsheets/d/{backend.spreadsheet_id}/edit'
     else:
         data = {'year': year, 'payroll': [], 'activity': [], 'rules': [], 'summary': None}
-    data.update(salary_estimate_years=SALARY_ESTIMATE_YEARS, salary_overtime_divisor=SALARY_OVERTIME_DIVISOR)
+    data.update(
+        salary_estimate_years=SALARY_ESTIMATE_YEARS, salary_overtime_divisor=SALARY_OVERTIME_DIVISOR,
+        pension_periods=PENSION_PERIODS,
+        salary_snapshots={row['key'].removeprefix(SALARY_SNAPSHOT_PREFIX): json.loads(row['value'])
+                          for row in repository().read()['settings']
+                          if row['key'].startswith(SALARY_SNAPSHOT_PREFIX)},
+    )
     return ok(data)
 
 
@@ -127,6 +133,31 @@ def tax_settlement():
 def tax_salary_estimate():
     values = body(('year', 'family_count', *SALARY_ESTIMATE_FIELDS))
     return ok(estimate_monthly_salary(values.get('year'), values.get('family_count'), values))
+
+
+@bp.post('/tax-settlement/salary-snapshots')
+def save_salary_snapshot():
+    payload = body(('year', 'half', 'family_count', 'pension_base', *SALARY_ESTIMATE_FIELDS))
+    year, half = payload.get('year'), payload.get('half')
+    if half not in ('1', '2'):
+        raise AppError('상반기 또는 하반기를 선택하세요.', 422)
+    pension_base = payload.get('pension_base')
+    if pension_base is not None and (type(pension_base) is not int or not 0 <= pension_base <= 9_000_000_000_000):
+        raise AppError('기준소득월액을 원 단위 정수로 입력하세요.', 422)
+    period = f'{year}-{half}'
+    key = SALARY_SNAPSHOT_PREFIX + period
+
+    def plan(raw, data):
+        if any(row['key'] == key for row in data['settings']):
+            raise AppError('이미 고정 저장된 반기입니다. 화면을 새로고침하세요.', 409, 'salary_snapshot_exists')
+        estimate = estimate_monthly_salary(year, payload.get('family_count'), payload)
+        saved = {'inputs': payload, 'estimate': estimate, 'pension_rule': PENSION_PERIODS.get(period), 'saved_at': now()}
+        return [[operation('settings', len(raw['settings']) + 1, {
+            'key': key, 'value': json.dumps(saved), 'value_type': 'string',
+            'description': '반기별 월급 실수령액 기록', 'updated_at': saved['saved_at'],
+        })]], saved
+
+    return ok(repository().mutate(g.request_id, ['salary_snapshot', payload], plan), 201)
 
 
 @bp.patch('/tax-settlement/<month>')

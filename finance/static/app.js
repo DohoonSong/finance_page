@@ -992,11 +992,9 @@ function taxReferenceSummary(activity,summary) {
   ${summaryTable('구분',groups)}
   ${summaryTable('참고 항목',taxActivityFields.map(key=>[taxLabels[key],[key]]))}</details>`;
 }
-function taxSalaryEstimate(year,month,payroll,withholding,years,overtimeDivisor) {
+function taxSalaryEstimate(year,month,years,overtimeDivisor) {
  const title='월급 실수령액 예상';
  const selectedYear=years.includes(year)?year:years.at(-1);
- const previous=payroll.filter(row=>row.payment_type==='regular' && row.month<=month)
-  .sort((a,b)=>b.month.localeCompare(a.month))[0];
  const adjustments=['health_adjustment','care_adjustment'];
  const groups=[
   ['급여',['base_salary','overtime_pay','other_pay','tax_free_meals']],
@@ -1016,40 +1014,89 @@ function taxSalaryEstimate(year,month,payroll,withholding,years,overtimeDivisor)
  const fields=groups.map(([label,keys])=>`<fieldset><legend>${label}</legend><div class="form-grid">
   ${keys.map(key=>key==='overtime_pay'
    ?`<label for="salary-overtime">연근수당 (기본급의 ${100/overtimeDivisor}%)<input id="salary-overtime"
-     type="number" value="${Math.round((previous?.base_salary ?? 0)/overtimeDivisor)}" readonly></label>`
+     type="number" readonly></label>`
    :`<label>${taxLabels[key]} (원)<input type="number" name="${key}" step="1"
      min="${adjustments.includes(key)?-9000000000000:0}" max="9000000000000"
-     value="${esc(adjustments.includes(key)?0:previous?.[key] ?? 0)}" required></label>`).join('')}</div>
-  ${keys.includes('national_pension')?insuranceNotes:''}</fieldset>`).join('');
+     required></label>`).join('')}</div>
+  ${keys.includes('national_pension')?`<div class="form-grid salary-insurance-notes">
+   <label>국민연금 기준소득월액 (원)<input name="pension_base" type="number" min="0" max="9000000000000" step="1"></label>
+   <div><button type="button" data-salary-pension>국민연금 예상액 채우기</button></div>
+  </div><p class="section-note" data-pension-rule></p>${insuranceNotes}`:''}</fieldset>`).join('');
  return panel(title,`<form id="tax-salary-estimate" data-overtime-divisor="${overtimeDivisor}">
   <label>계산 연도<select name="year">${years.map(option=>
    `<option value="${esc(option)}" ${option===selectedYear?'selected':''}>${esc(option)}년</option>`).join('')}</select></label>
+  <label>반기<select name="half"><option value="1">상반기 (1~6월)</option>
+   <option value="2" ${Number(month.slice(5))>=7?'selected':''}>하반기 (7~12월)</option></select></label>
   ${fields}
-  <label>공제대상가족 수 (본인 포함)<input type="number" name="family_count" required min="1" max="11"
-   value="${withholding?.family_count ?? 1}"></label>
-  <button type="submit" class="primary">예상액 계산</button>
+  <label>공제대상가족 수 (본인 포함)<input type="number" name="family_count" required min="1" max="11"></label>
+  <div class="actions">
+   <button type="submit" class="primary">예상액 계산</button>
+   ${writable?'<button type="submit" data-salary-save>이 반기 고정 저장</button>':''}
+  </div>
   <div data-salary-result aria-live="polite"></div>
- </form>`,'',`${previous?previous.month+' 정기급여를 시작값으로 불러왔습니다.':'급여와 보험료를 입력하세요.'}
-  보험료와 기타 차감은 직접 조정할 수 있습니다. 건보·요양 정산의 시작값은 0원입니다. 소득세와 지방소득세는 비과세 식대를 제외한 총급여에 2026년 3월 간이세액표, 원천징수 100%를 적용합니다. 2024·2025·2027년은 해당 연도 표가 등록될 때까지 이 표로 참고 계산합니다. 자녀별 추가 차감은 적용하지 않습니다.`);
+ </form>`,'',`입력 시작값은 선택 반기의 가장 최근 정기급여입니다. 급여명세가 없는 반기는 직접 입력하세요.
+  반기마다 한 건을 고정 저장할 수 있습니다. 저장 후에는 해당 입력과 계산 결과를 그대로 조회합니다. 보험료와 기타 차감은 직접 조정할 수 있습니다. 건보·요양 정산의 시작값은 0원입니다. 소득세와 지방소득세는 비과세 식대를 제외한 총급여에 2026년 3월 간이세액표, 원천징수 100%를 적용합니다. 2024·2025·2027년은 해당 연도 표가 등록될 때까지 이 표로 참고 계산합니다. 자녀별 추가 차감은 적용하지 않습니다.`);
 }
-async function calculateTaxSalary(form) {
- const button=$('[type="submit"]',form);
+function salaryPeriod(form) {
+ return `${form.elements.year.value}-${form.elements.half.value}`;
+}
+function showSalaryResult(form,estimate,savedAt='') {
+ const rows=[['총급여',estimate.gross_pay],['4대보험 합계 (정산 포함)',estimate.insurance_total],
+  ['예상 소득세',estimate.income_tax],['예상 지방소득세',estimate.local_income_tax],
+  ['총 차감액',estimate.total_deductions],['예상 차감지급총액',estimate.net_pay]];
+ $('[data-salary-result]',form).innerHTML=`<p class="caption">${esc(estimate.year)}년 예상 · ${esc(estimate.withholding_reference)} 적용
+  ${savedAt?` · 고정 저장 ${esc(savedAt)}`:''}</p><dl class="tax-amount-details">${rows.map(([label,amount])=>
+  `<div><dt>${label}</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>`;
+}
+function showSalaryPeriod(form) {
+ const period=salaryPeriod(form);
+ const {year,half}=form.elements;
+ const snapshot=taxView.salary_snapshots[period];
+ const rule=snapshot?snapshot.pension_rule:taxView.pension_periods[period];
+ const payroll=taxView.payroll.filter(row=>row.payment_type==='regular' && row.month.startsWith(year.value+'-')
+  && (Number(row.month.slice(5))<=6)===(half.value==='1')).sort((a,b)=>b.month.localeCompare(a.month))[0];
+ for (const input of form.querySelectorAll('input[name]')) {
+  const initial=input.name==='family_count'?(year.value===taxView.year?taxView.withholding?.family_count ?? 1:1)
+   :input.name==='pension_base'?'' : ['health_adjustment','care_adjustment'].includes(input.name)?0:payroll?.[input.name] ?? 0;
+  input.value=snapshot?snapshot.inputs[input.name] ?? '':initial;
+  input.disabled=Boolean(snapshot);
+ }
+ $('#salary-overtime',form).value=snapshot?snapshot.estimate.overtime_pay
+  :Math.round(form.elements.base_salary.valueAsNumber/Number(form.dataset.overtimeDivisor));
+ for(const button of form.querySelectorAll('button[type="submit"]')) button.disabled=Boolean(snapshot);
+ $('[data-salary-pension]',form).disabled=!rule || Boolean(snapshot);
+ $('[data-pension-rule]',form).textContent=rule
+  ?`이 반기 국민연금 기준소득월액: ${money(rule[0])}~${money(rule[1])} · 근로자 부담 ${rule[2]/100}%`
+  :'이 반기의 국민연금 기준소득월액 상·하한은 미등록입니다. 고지 금액을 직접 입력하세요.';
+ $('[data-salary-result]',form).textContent='';
+ if(snapshot) showSalaryResult(form,snapshot.estimate,snapshot.saved_at);
+}
+async function calculateTaxSalary(form,save) {
+ if(save && !confirm('이 반기의 현재 입력과 계산 결과를 고정 저장할까요?')) return;
+ const period=salaryPeriod(form);
+ const buttons=form.querySelectorAll('button[type="submit"]');
+ for(const button of buttons) button.disabled=true;
  const result=$('[data-salary-result]',form);
- button.disabled=true;
  result.textContent='계산 중…';
  try {
-  const fields=Object.fromEntries([...new FormData(form)].map(([key,value])=>[key,key==='year'?value:Number(value)]));
-  const estimate=await api('/tax-settlement/salary-estimate','POST',fields);
-  const rows=[['총급여',estimate.gross_pay],['4대보험 합계 (정산 포함)',estimate.insurance_total],
-   ['예상 소득세',estimate.income_tax],['예상 지방소득세',estimate.local_income_tax],
-   ['총 차감액',estimate.total_deductions],['예상 차감지급총액',estimate.net_pay]];
-  result.innerHTML=`<p class="caption">${esc(estimate.year)}년 예상 · ${esc(estimate.withholding_reference)} 적용</p>
-   <dl class="tax-amount-details">${rows.map(([label,amount])=>
-   `<div><dt>${label}</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>`;
- } catch (error) {
-  result.textContent=error.message;
+  const fields=Object.fromEntries([...new FormData(form)].map(([key,value])=>
+   [key,['year','half','pension_base'].includes(key)?value:Number(value)]));
+  const {half,pension_base,...amounts}=fields;
+  if(save) {
+   const snapshot=await api('/tax-settlement/salary-snapshots','POST',
+    {...amounts,half,pension_base:pension_base===''?null:Number(pension_base)});
+   taxView.salary_snapshots[period]=snapshot;
+   if(salaryPeriod(form)===period) showSalaryPeriod(form);
+  } else {
+   const estimate=await api('/tax-settlement/salary-estimate','POST',amounts);
+   if(salaryPeriod(form)===period) showSalaryResult(form,estimate);
+  }
+ } catch(error) {
+  if(salaryPeriod(form)===period) result.textContent=error.message;
  } finally {
-  button.disabled=false;
+  if(salaryPeriod(form)===period) {
+   for(const button of buttons) button.disabled=Boolean(taxView.salary_snapshots[period]);
+  }
  }
 }
 function taxPage(data, selectedMonth) {
@@ -1090,7 +1137,7 @@ function taxPage(data, selectedMonth) {
  const estimatePanel=panel(year+'년 연말정산 예상',estimate,method_url && /^https:\/\//i.test(method_url)
   ?`<a href="${esc(method_url)}" target="_blank" rel="noopener noreferrer">국세청 계산 순서</a>`:'',
   `정기급여 ${regularMonths.size}/12개월 입력 · ${annual_inputs_available?'연간 입력 반영':'연간 추가 공제 입력 없음'} · 양수는 환급, 음수는 추가 납부입니다. 지출 공제의 자격은 별도로 확인해야 합니다.`);
- const salary=taxSalaryEstimate(year,selectedMonth,payroll,withholding,data.salary_estimate_years,data.salary_overtime_divisor);
+ const salary=taxSalaryEstimate(year,selectedMonth,data.salary_estimate_years,data.salary_overtime_divisor);
  const statements=panel('월별 급여명세',taxReferenceSummary(activity,summary)+exclusionNote+monthly,withholding
    ?`<a href="${esc(withholding.source_url)}" target="_blank" rel="noopener noreferrer">간이세액표 근거</a>`:'',withholding
    ?`2026년 3월 기준 간이세액표 · 공제대상가족 ${withholding.family_count}명(본인 포함) · 원천징수 100%. 별도지급은 당월 급여에 합산한 세액의 증가분입니다. 자녀별 추가 차감은 적용하지 않습니다.`:'');
@@ -1531,6 +1578,7 @@ async function render(focusFilter=null) {
   if(sequence===loadSequence) {
    if (page==='budgets') renderBudgetPage();
    else workspace.innerHTML=page==='actuals'?actualPage(actualView):html;
+   if (page==='tax') showSalaryPeriod($('#tax-salary-estimate',workspace));
    if(focusFilter) {
    const target=$(`[data-holding-filter="${focusFilter}"][aria-pressed="true"]`,workspace)
     || $(`[data-filter="${focusFilter}"]`,workspace);
@@ -1850,6 +1898,18 @@ function changeFilter(key,value) {
 }
 workspace.addEventListener('click',async e=>{
  const el=e.target.closest('button');if(!el || el.disabled)return;
+ if (el.hasAttribute('data-salary-pension')) {
+  const form=el.form;
+  const input=form.elements.pension_base;
+  if (input.value==='' || !input.reportValidity()) {
+   input.focus();
+   return;
+  }
+  const [minimum,maximum,basisPoints]=taxView.pension_periods[salaryPeriod(form)];
+  const base=Math.min(maximum,Math.max(minimum,Math.floor(input.valueAsNumber/1000)*1000));
+  form.elements.national_pension.value=Math.floor(base*basisPoints/100000)*10;
+  return;
+ }
  if (el.matches('.page-tabs [role="tab"]')) {
   selectPageTab(el);
   return;
@@ -2155,7 +2215,7 @@ workspace.addEventListener('submit',async e=>{
  const form=e.target;
  if (form.id==='tax-salary-estimate') {
   e.preventDefault();
-  await calculateTaxSalary(form);
+  await calculateTaxSalary(form,Boolean(e.submitter?.hasAttribute('data-salary-save')));
   return;
  }
  if (form.id!=='maple-plan-form') return;
@@ -2261,6 +2321,10 @@ workspace.addEventListener('input',e=>{
  $('#maple-pending-count',workspace).textContent=pending?`저장 전 변경 ${pending}건`:'';
 });
 workspace.addEventListener('change',e=>{
+ if (e.target.form?.id==='tax-salary-estimate' && ['year','half'].includes(e.target.name)) {
+  showSalaryPeriod(e.target.form);
+  return;
+ }
  const mapleForm=e.target.closest('#maple-plan-form');
  if (mapleForm) {
   $('#maple-plan-count',mapleForm).textContent=[...mapleForm.querySelectorAll('select')].filter(input=>input.value).length;

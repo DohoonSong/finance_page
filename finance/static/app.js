@@ -1031,11 +1031,13 @@ function taxSalaryEstimate(year,month,years,overtimeDivisor) {
   <label>공제대상가족 수 (본인 포함)<input type="number" name="family_count" required min="1" max="11"></label>
   <div class="actions">
    <button type="submit" class="primary">예상액 계산</button>
-   ${writable?'<button type="submit" data-salary-save>이 반기 고정 저장</button>':''}
+   ${writable?`<button type="submit" data-salary-save>이 반기 저장</button>
+    <button type="button" data-salary-edit hidden>저장값 수정</button>
+    <button type="button" data-salary-cancel hidden>수정 취소</button>`:''}
   </div>
   <div data-salary-result aria-live="polite"></div>
  </form>`,'',`입력 시작값은 선택 반기의 가장 최근 정기급여입니다. 급여명세가 없는 반기는 직접 입력하세요.
-  반기마다 한 건을 고정 저장할 수 있습니다. 저장 후에는 해당 입력과 계산 결과를 그대로 조회합니다. 보험료와 기타 차감은 직접 조정할 수 있습니다. 건보·요양 정산의 시작값은 0원입니다. 소득세와 지방소득세는 비과세 식대를 제외한 총급여에 2026년 3월 간이세액표, 원천징수 100%를 적용합니다. 2024·2025·2027년은 해당 연도 표가 등록될 때까지 이 표로 참고 계산합니다. 자녀별 추가 차감은 적용하지 않습니다.`);
+  반기별로 입력과 계산 결과를 한 건씩 저장합니다. 저장한 반기는 저장값 수정으로 다시 편집할 수 있습니다. 보험료와 기타 차감은 직접 조정할 수 있습니다. 건보·요양 정산의 시작값은 0원입니다. 소득세와 지방소득세는 비과세 식대를 제외한 총급여에 2026년 3월 간이세액표, 원천징수 100%를 적용합니다. 2024·2025·2027년은 해당 연도 표가 등록될 때까지 이 표로 참고 계산합니다. 자녀별 추가 차감은 적용하지 않습니다.`);
 }
 function salaryOvertime(form) {
  return Math.ceil(form.elements.base_salary.valueAsNumber/(Number(form.dataset.overtimeDivisor)*10))*10;
@@ -1051,10 +1053,13 @@ function showSalaryResult(form,estimate,savedAt='') {
   ${savedAt?` · 고정 저장 ${esc(savedAt)}`:''}</p><dl class="tax-amount-details">${rows.map(([label,amount])=>
   `<div><dt>${label}</dt><dd>${money(amount)}</dd></div>`).join('')}</dl>`;
 }
-function showSalaryPeriod(form) {
+function showSalaryPeriod(form,editing=false) {
  const period=salaryPeriod(form);
  const {year,half}=form.elements;
  const snapshot=taxView.salary_snapshots[period];
+ form.dataset.editing=String(editing);
+ const locked=Boolean(snapshot) && !editing;
+ form.dataset.locked=String(locked);
  const rule=snapshot?snapshot.pension_rule:taxView.pension_periods[period];
  const payroll=taxView.payroll.filter(row=>row.payment_type==='regular' && row.month.startsWith(year.value+'-')
   && (Number(row.month.slice(5))<=6)===(half.value==='1')).sort((a,b)=>b.month.localeCompare(a.month))[0];
@@ -1062,12 +1067,19 @@ function showSalaryPeriod(form) {
   const initial=input.name==='family_count'?(year.value===taxView.year?taxView.withholding?.family_count ?? 1:1)
    :input.name==='pension_base'?'' : ['health_adjustment','care_adjustment'].includes(input.name)?0:payroll?.[input.name] ?? 0;
   input.value=snapshot?snapshot.inputs[input.name] ?? '':initial;
-  input.disabled=Boolean(snapshot);
+  input.disabled=locked;
  }
- $('#salary-overtime',form).value=snapshot?snapshot.estimate.overtime_pay
+ $('#salary-overtime',form).value=locked?snapshot.estimate.overtime_pay
   :salaryOvertime(form);
- for(const button of form.querySelectorAll('button[type="submit"]')) button.disabled=Boolean(snapshot);
- $('[data-salary-pension]',form).disabled=!rule || Boolean(snapshot);
+ for(const button of form.querySelectorAll('button[type="submit"]')) button.disabled=locked;
+ if (writable) {
+  $('[data-salary-save]',form).textContent=editing?'수정 저장':'이 반기 저장';
+  $('[data-salary-edit]',form).hidden=!locked;
+  const cancel=$('[data-salary-cancel]',form);
+  cancel.hidden=!editing;
+  cancel.disabled=false;
+ }
+ $('[data-salary-pension]',form).disabled=!rule || locked;
  $('[data-pension-rule]',form).textContent=rule
   ?`이 반기 국민연금 기준소득월액: ${money(rule[0])}~${money(rule[1])} · 근로자 부담 ${rule[2]/100}%`
   :'이 반기의 국민연금 기준소득월액 상·하한은 미등록입니다. 고지 금액을 직접 입력하세요.';
@@ -1075,9 +1087,12 @@ function showSalaryPeriod(form) {
  if(snapshot) showSalaryResult(form,snapshot.estimate,snapshot.saved_at);
 }
 async function calculateTaxSalary(form,save) {
- if(save && !confirm('이 반기의 현재 입력과 계산 결과를 고정 저장할까요?')) return;
  const period=salaryPeriod(form);
- const buttons=form.querySelectorAll('button[type="submit"]');
+ const previous=taxView.salary_snapshots[period];
+ const editing=form.dataset.editing==='true';
+ if (previous && !editing) return;
+ if (save && !confirm(editing?'이 반기의 저장 기록을 수정할까요?':'이 반기의 입력과 계산 결과를 저장할까요?')) return;
+ const buttons=form.querySelectorAll('button[type="submit"], [data-salary-cancel]');
  for(const button of buttons) button.disabled=true;
  const result=$('[data-salary-result]',form);
  result.textContent='계산 중…';
@@ -1087,7 +1102,8 @@ async function calculateTaxSalary(form,save) {
   const {half,pension_base,...amounts}=fields;
   if(save) {
    const snapshot=await api('/tax-settlement/salary-snapshots','POST',
-    {...amounts,half,pension_base:pension_base===''?null:Number(pension_base)});
+    {...amounts,half,pension_base:pension_base===''?null:Number(pension_base),
+     expected_revision:previous?previous.revision ?? 0:null});
    taxView.salary_snapshots[period]=snapshot;
    if(salaryPeriod(form)===period) showSalaryPeriod(form);
   } else {
@@ -1098,7 +1114,8 @@ async function calculateTaxSalary(form,save) {
   if(salaryPeriod(form)===period) result.textContent=error.message;
  } finally {
   if(salaryPeriod(form)===period) {
-   for(const button of buttons) button.disabled=Boolean(taxView.salary_snapshots[period]);
+   const locked=Boolean(taxView.salary_snapshots[period]) && form.dataset.editing!=='true';
+   for(const button of buttons) button.disabled=locked;
   }
  }
 }
@@ -1901,6 +1918,10 @@ function changeFilter(key,value) {
 }
 workspace.addEventListener('click',async e=>{
  const el=e.target.closest('button');if(!el || el.disabled)return;
+ if (el.hasAttribute('data-salary-edit') || el.hasAttribute('data-salary-cancel')) {
+  showSalaryPeriod(el.form,el.hasAttribute('data-salary-edit'));
+  return;
+ }
  if (el.hasAttribute('data-salary-pension')) {
   const form=el.form;
   const input=form.elements.pension_base;
@@ -1908,7 +1929,9 @@ workspace.addEventListener('click',async e=>{
    input.focus();
    return;
   }
-  const [minimum,maximum,basisPoints]=taxView.pension_periods[salaryPeriod(form)];
+  const period=salaryPeriod(form);
+  const saved=taxView.salary_snapshots[period];
+  const [minimum,maximum,basisPoints]=saved?saved.pension_rule:taxView.pension_periods[period];
   const base=Math.min(maximum,Math.max(minimum,Math.floor(input.valueAsNumber/1000)*1000));
   form.elements.national_pension.value=Math.floor(base*basisPoints/100000)*10;
   return;

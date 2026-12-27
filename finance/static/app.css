@@ -451,3 +451,12 @@ input.expense-event-checkbox, .expense-event-toggle input, input[data-tax-exclud
 .salary-insurance-notes { margin-top: .7rem; }
 .salary-insurance-notes p { margin: .35rem 0; }
 .salary-insurance-notes ul { margin: .35rem 0; padding-inline-start: 1.2rem; }
+
+#tax-salary-estimate[data-locked="true"] input {
+ background: #eef0f2;
+ border-color: #dce1e5;
+ color: #4d5961;
+ -webkit-text-fill-color: currentColor;
+ opacity: 1;
+ cursor: default;
+}

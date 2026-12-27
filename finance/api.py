@@ -137,7 +137,10 @@ def tax_salary_estimate():
 
 @bp.post('/tax-settlement/salary-snapshots')
 def save_salary_snapshot():
-    payload = body(('year', 'half', 'family_count', 'pension_base', *SALARY_ESTIMATE_FIELDS))
+    payload = body(('year', 'half', 'family_count', 'pension_base', 'expected_revision', *SALARY_ESTIMATE_FIELDS))
+    expected = payload.pop('expected_revision', None)
+    if expected is not None and (type(expected) is not int or expected < 0):
+        raise AppError('저장한 반기 기록의 리비전을 확인하세요.', 422)
     year, half = payload.get('year'), payload.get('half')
     if half not in ('1', '2'):
         raise AppError('상반기 또는 하반기를 선택하세요.', 422)
@@ -148,16 +151,24 @@ def save_salary_snapshot():
     key = SALARY_SNAPSHOT_PREFIX + period
 
     def plan(raw, data):
-        if any(row['key'] == key for row in data['settings']):
-            raise AppError('이미 고정 저장된 반기입니다. 화면을 새로고침하세요.', 409, 'salary_snapshot_exists')
+        stored = next((i for i, row in enumerate(raw['settings'][1:], 2) if row and row[0] == key), None)
+        previous = json.loads(raw['settings'][stored - 1][1]) if stored is not None else None
+        revision = previous.get('revision', 0) if previous is not None else None
+        if expected != revision:
+            raise AppError('저장한 반기 기록이 변경되었습니다. 새로고침 후 다시 시도하세요.', 409, 'salary_snapshot_conflict')
         estimate = estimate_monthly_salary(year, payload.get('family_count'), payload)
-        saved = {'inputs': payload, 'estimate': estimate, 'pension_rule': PENSION_PERIODS.get(period), 'saved_at': now()}
-        return [[operation('settings', len(raw['settings']) + 1, {
+        saved = {
+            'inputs': payload, 'estimate': estimate, 'revision': (revision or 0) + 1,
+            'pension_rule': previous['pension_rule'] if previous is not None else PENSION_PERIODS.get(period),
+            'saved_at': now(),
+        }
+        return [[operation('settings', stored or len(raw['settings']) + 1, {
             'key': key, 'value': json.dumps(saved), 'value_type': 'string',
             'description': '반기별 월급 실수령액 기록', 'updated_at': saved['saved_at'],
         })]], saved
 
-    return ok(repository().mutate(g.request_id, ['salary_snapshot', payload], plan), 201)
+    signature = ['salary_snapshot', payload] if expected is None else ['salary_snapshot', payload, expected]
+    return ok(repository().mutate(g.request_id, signature, plan), 201 if expected is None else 200)
 
 
 @bp.patch('/tax-settlement/<month>')

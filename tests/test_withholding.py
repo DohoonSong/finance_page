@@ -69,4 +69,12 @@ def test_salary_snapshot_freezes_taxes_and_pension_rules_by_half(client, send, m
     year = client.get('/api/v1/tax-settlement?year=2026').json['data']
     assert year['salary_snapshots']['2026-1'] == first.json['data']
     assert year['pension_periods']['2026-1'][-1] == 500
+    updated = send(path, {**payload, 'base_salary': 3_000_000, 'expected_revision': 1}, rid='salary-half-edit')
+    assert updated.status_code == 200
+    assert updated.json['data']['revision'] == 2
+    assert updated.json['data']['estimate']['gross_pay'] == 3_375_000
+    assert updated.json['data']['pension_rule'] == first.json['data']['pension_rule']
+    assert send(path, {**payload, 'expected_revision': 1}).status_code == 409
+    year = client.get('/api/v1/tax-settlement?year=2026').json['data']
+    assert year['salary_snapshots'] == {'2026-1': updated.json['data'], '2026-2': second.json['data']}
     assert 'salary_estimate/' not in client.get('/api/v1/settings').text

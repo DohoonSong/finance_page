@@ -93,7 +93,7 @@ def test_rule_highlights_use_each_calculation_basis_and_switch_at_band_boundary(
     single_keys = ('personal_deduction', 'lease_repayment', 'card_threshold', 'credit_card', 'debit_card',
                    'cash_receipt', 'traditional_transit', 'donation_credit', 'insurance_credit',
                    'medical_credit', 'education_credit', 'rent_credit', 'local_income_tax')
-    rules = [[2026, key, 0, '', 0, 0, 0] for key in single_keys]
+    rules = [[2026, key, 0, '', '0.30' if key == 'cash_receipt' else 0, 0, 0] for key in single_keys]
     rules.extend([
         [2026, 'culture_spending', 0, 105, '0.30', 0, 0],
         [2026, 'housing_savings', 0, 80, 0, 0, 0],
@@ -110,7 +110,8 @@ def test_rule_highlights_use_each_calculation_basis_and_switch_at_band_boundary(
     payroll = [2026, '2026-11', 'regular', '정기급여', 100]
     activity = dict.fromkeys(MONTH_FIELDS, '')
     activity.update(tax_year=2026, month='2026-11', shinhan_credit=100, shinhan_debit=80,
-                    credit_market=15, credit_culture=10, debit_transit=20, debit_culture=5)
+                    credit_market=15, credit_culture=10, debit_transit=20, debit_culture=5,
+                    cash_receipts=80, traditional_market=30, culture_spending=10)
     book.values_batch_get.return_value = {'valueRanges': [
         {'values': [PAYROLL_FIELDS, payroll]}, {'values': [MONTH_FIELDS, list(activity.values())]},
         {'values': [['item', 'value']]}, {'values': [RULE_FIELDS, *rules]},
@@ -121,10 +122,14 @@ def test_rule_highlights_use_each_calculation_basis_and_switch_at_band_boundary(
 
     assert {('card_cap', 0), ('income_tax', 0), ('earned_credit_low', 0)} <= applied()
     breakdown = load_tax_year(book, '2026')['summary']['card_breakdown']
-    assert (breakdown['credit_usage'], breakdown['debit_usage'], breakdown['culture_spending']) == (75, 55, 4)
+    assert (breakdown['credit_usage'], breakdown['debit_usage'], breakdown['culture_spending']) == (75, 55, 7)
+    assert (breakdown['cash_total_usage'], breakdown['cash_special_usage'], breakdown['cash_usage']) == (80, 40, 40)
+    assert breakdown['market_usage'] == 45
+    assert breakdown['cash_receipt'] == 12
     payroll[4] = 110
     breakdown = load_tax_year(book, '2026')['summary']['card_breakdown']
     assert (breakdown['credit_usage'], breakdown['debit_usage'], breakdown['culture_spending']) == (85, 60, 0)
+    assert (breakdown['cash_special_usage'], breakdown['cash_usage']) == (30, 50)
     selected = applied()
     assert {('card_cap', 100), ('income_tax', 0), ('earned_credit_high', 80)} <= selected
     assert not {('card_cap', 0), ('income_tax', 90), ('earned_credit_low', 0), ('housing_savings', 0)} & selected

@@ -904,7 +904,9 @@ function taxCardEstimate(summary,rules) {
  const general=[
   ['특례 사용액 차감 후 신용카드 사용액',card.credit_usage],
   ['특례 사용액 차감 후 체크카드 사용액',card.debit_usage],
-  ['현금영수증 사용액',card.cash_usage],
+  ['현금영수증 입력 합계',card.cash_total_usage],
+  ['현금영수증 중 특례 사용액',card.cash_special_usage],
+  ['특례 사용액 차감 후 현금영수증 사용액',card.cash_usage],
   ['신용카드 공제액',card.credit_card],['체크카드 공제액',card.debit_card],
   ['현금영수증 공제액',card.cash_receipt],['신용·체크·현금영수증 공제액 소계',card.ordinary_subtotal],
   ['일반 한도 안에서 반영된 전통시장·대중교통·문화체육 공제액',card.special_in_general],
@@ -1127,7 +1129,7 @@ function openTaxMonth(month,extra=false,extraRow=0) {
  $('#editor-error').textContent='';
  $('#editor-fields').innerHTML=rows.map(({row,kind,fields,title},index)=>`<fieldset class="amount-batch-row tax-edit-row" data-tax-row="${index}">
   <legend>${esc(title)}</legend>
-  ${kind==='activity'?'<p class="caption">카드 사용액에는 추가공제 사용분을 포함한 금액을 입력하세요. 아래 카드별 추가공제 입력액은 해당 카드의 일반 사용액에서 자동으로 빠집니다. 같은 금액을 기존 교통비·전통시장·문화체육에도 입력하지 마세요. 월별 현금영수증 또는 기존 전통시장 금액이 있으면 해당 항목의 연간 입력 대신 월별 합계를 적용합니다.</p>':''}
+  ${kind==='activity'?'<p class="caption">카드 사용액에는 추가공제 사용분을 포함한 금액을 입력하세요. 아래 카드별 추가공제 입력액은 해당 카드의 일반 사용액에서 자동으로 빠집니다. 같은 금액을 기존 교통비·전통시장·문화체육에도 입력하지 마세요. 월별 현금영수증 총액에 전통시장·문화체육 사용분을 포함해 입력하세요. 아래 기존 전통시장 및 공제 요건을 충족한 문화체육 현금영수증은 일반 사용액에서 빠집니다. 월별 현금영수증 또는 기존 전통시장 금액이 있으면 해당 항목의 연간 입력 대신 월별 합계를 적용합니다.</p>':''}
   ${addingExtra?'<label>별도지급 항목명<input name="payment_label" type="text" maxlength="100" required></label>':''}
   ${taxMonthFields(row,fields,kind)}</fieldset>`).join('');
  $('#editor').showModal();

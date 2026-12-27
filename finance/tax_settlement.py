@@ -182,7 +182,14 @@ def calculate(payroll, activity, rules, inputs, applied=None):
                  - activity_sum(*(f'credit_{category}' for category in categories)))
     debit = max(Decimal(0), activity_sum('shinhan_debit')
                 - activity_sum(*(f'debit_{category}' for category in categories)))
-    cash = monthly_or_annual('cash_receipts', '현금 사용액')
+    cash_total = monthly_or_annual('cash_receipts', '현금 사용액')
+    cash_special = sum(
+        min(max(0, decimal(row['cash_receipts'])),
+            max(0, decimal(row['traditional_market'])
+                + (decimal(row['culture_spending']) if culture_allowed else 0)))
+        for row in activity
+    )
+    cash = cash_total - cash_special
     market = monthly_or_annual('traditional_market', '전통시장 사용액') + activity_sum('credit_market', 'debit_market')
     transit = activity_sum('transit', 'credit_transit', 'debit_transit')
     culture = activity_sum('culture_spending', 'credit_culture', 'debit_culture') if culture_allowed else Decimal(0)
@@ -232,6 +239,7 @@ def calculate(payroll, activity, rules, inputs, applied=None):
                 lease_interest=whole(lease_interest), lease_prepayment=whole(lease_prepayment),
                 card_general=whole(card['general']), card_additional=whole(card['additional']),
                 card_breakdown={'credit_usage': whole(credit), 'debit_usage': whole(debit), 'cash_usage': whole(cash),
+                                'cash_total_usage': whole(cash_total), 'cash_special_usage': whole(cash_special),
                                 'market_usage': whole(market), 'transit_usage': whole(transit),
                                 'culture_usage': whole(culture),
                                 **{key: whole(card[key]) for key in (

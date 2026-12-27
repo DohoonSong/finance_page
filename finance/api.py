@@ -142,8 +142,8 @@ def save_salary_snapshot():
     if expected is not None and (type(expected) is not int or expected < 0):
         raise AppError('저장한 반기 기록의 리비전을 확인하세요.', 422)
     year, half = payload.get('year'), payload.get('half')
-    if half not in ('1', '2'):
-        raise AppError('상반기 또는 하반기를 선택하세요.', 422)
+    if half not in ('1', '2', 'all'):
+        raise AppError('연간, 상반기 또는 하반기를 선택하세요.', 422)
     pension_base = payload.get('pension_base')
     if pension_base is not None and (type(pension_base) is not int or not 0 <= pension_base <= 9_000_000_000_000):
         raise AppError('기준소득월액을 원 단위 정수로 입력하세요.', 422)
@@ -151,6 +151,8 @@ def save_salary_snapshot():
     key = SALARY_SNAPSHOT_PREFIX + period
 
     def plan(raw, data):
+        if (year in ('2024', '2025')) != (half == 'all'):
+            raise AppError('2024·2025년은 연간, 2026년부터는 반기별로 저장하세요.', 422)
         stored = next((i for i, row in enumerate(raw['settings'][1:], 2) if row and row[0] == key), None)
         previous = json.loads(raw['settings'][stored - 1][1]) if stored is not None else None
         revision = previous.get('revision', 0) if previous is not None else None

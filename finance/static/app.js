@@ -1025,7 +1025,7 @@ function taxSalaryEstimate(year,month,years,overtimeDivisor) {
  return panel(title,`<form id="tax-salary-estimate" data-overtime-divisor="${overtimeDivisor}">
   <label>계산 연도<select name="year">${years.map(option=>
    `<option value="${esc(option)}" ${option===selectedYear?'selected':''}>${esc(option)}년</option>`).join('')}</select></label>
-  <label>반기<select name="half"><option value="1">상반기 (1~6월)</option>
+  <label data-salary-half>반기<select name="half"><option value="1">상반기 (1~6월)</option>
    <option value="2" ${Number(month.slice(5))>=7?'selected':''}>하반기 (7~12월)</option></select></label>
   ${fields}
   <label>공제대상가족 수 (본인 포함)<input type="number" name="family_count" required min="1" max="11"></label>
@@ -1036,14 +1036,15 @@ function taxSalaryEstimate(year,month,years,overtimeDivisor) {
     <button type="button" data-salary-cancel hidden>수정 취소</button>`:''}
   </div>
   <div data-salary-result aria-live="polite"></div>
- </form>`,'',`입력 시작값은 선택 반기의 가장 최근 정기급여입니다. 급여명세가 없는 반기는 직접 입력하세요.
-  반기별로 입력과 계산 결과를 한 건씩 저장합니다. 저장한 반기는 저장값 수정으로 다시 편집할 수 있습니다. 보험료와 기타 차감은 직접 조정할 수 있습니다. 건보·요양 정산의 시작값은 0원입니다. 소득세와 지방소득세는 비과세 식대를 제외한 총급여에 2026년 3월 간이세액표, 원천징수 100%를 적용합니다. 2024·2025·2027년은 해당 연도 표가 등록될 때까지 이 표로 참고 계산합니다. 자녀별 추가 차감은 적용하지 않습니다.`);
+ </form>`,'',`입력 시작값은 선택 기간의 가장 최근 정기급여입니다. 급여명세가 없으면 직접 입력하세요.
+  2024·2025년은 연도별, 2026년부터는 반기별로 월급 예상값을 한 건씩 저장합니다. 저장한 값은 다시 편집할 수 있습니다. 보험료와 기타 차감은 직접 조정할 수 있습니다. 건보·요양 정산의 시작값은 0원입니다. 소득세와 지방소득세는 비과세 식대를 제외한 총급여에 2026년 3월 간이세액표, 원천징수 100%를 적용합니다. 2024·2025·2027년은 해당 연도 표가 등록될 때까지 이 표로 참고 계산합니다. 자녀별 추가 차감은 적용하지 않습니다.`);
 }
 function salaryOvertime(form) {
  return Math.ceil(form.elements.base_salary.valueAsNumber/(Number(form.dataset.overtimeDivisor)*10))*10;
 }
 function salaryPeriod(form) {
- return `${form.elements.year.value}-${form.elements.half.value}`;
+ const {year,half}=form.elements;
+ return `${year.value}-${Number(year.value)<=2025?'all':half.value}`;
 }
 function showSalaryResult(form,estimate,savedAt='') {
  const rows=[['총급여',estimate.gross_pay],['4대보험 합계 (정산 포함)',estimate.insurance_total],
@@ -1056,24 +1057,30 @@ function showSalaryResult(form,estimate,savedAt='') {
 function showSalaryPeriod(form,editing=false) {
  const period=salaryPeriod(form);
  const {year,half}=form.elements;
+ const annual=period.endsWith('-all');
+ $('[data-salary-half]',form).hidden=annual;
  const snapshot=taxView.salary_snapshots[period];
+ const legacy=annual && !snapshot
+  ?['2','1'].map(part=>taxView.salary_snapshots[`${year.value}-${part}`]).filter(Boolean)
+   .sort((a,b)=>b.saved_at.localeCompare(a.saved_at))[0]
+  :null;
  form.dataset.editing=String(editing);
  const locked=Boolean(snapshot) && !editing;
  form.dataset.locked=String(locked);
  const rule=snapshot?snapshot.pension_rule:taxView.pension_periods[period];
  const payroll=taxView.payroll.filter(row=>row.payment_type==='regular' && row.month.startsWith(year.value+'-')
-  && (Number(row.month.slice(5))<=6)===(half.value==='1')).sort((a,b)=>b.month.localeCompare(a.month))[0];
+  && (annual || (Number(row.month.slice(5))<=6)===(half.value==='1'))).sort((a,b)=>b.month.localeCompare(a.month))[0];
  for (const input of form.querySelectorAll('input[name]')) {
   const initial=input.name==='family_count'?(year.value===taxView.year?taxView.withholding?.family_count ?? 1:1)
    :input.name==='pension_base'?'' : ['health_adjustment','care_adjustment'].includes(input.name)?0:payroll?.[input.name] ?? 0;
-  input.value=snapshot?snapshot.inputs[input.name] ?? '':initial;
+  input.value=(snapshot || legacy)?(snapshot || legacy).inputs[input.name] ?? '':initial;
   input.disabled=locked;
  }
  $('#salary-overtime',form).value=locked?snapshot.estimate.overtime_pay
   :salaryOvertime(form);
  for(const button of form.querySelectorAll('button[type="submit"]')) button.disabled=locked;
  if (writable) {
-  $('[data-salary-save]',form).textContent=editing?'수정 저장':'이 반기 저장';
+  $('[data-salary-save]',form).textContent=editing?'수정 저장':annual?'이 연도 저장':'이 반기 저장';
   $('[data-salary-edit]',form).hidden=!locked;
   const cancel=$('[data-salary-cancel]',form);
   cancel.hidden=!editing;
@@ -1082,16 +1089,22 @@ function showSalaryPeriod(form,editing=false) {
  $('[data-salary-pension]',form).disabled=!rule || locked;
  $('[data-pension-rule]',form).textContent=rule
   ?`이 반기 국민연금 기준소득월액: ${money(rule[0])}~${money(rule[1])} · 근로자 부담 ${rule[2]/100}%`
-  :'이 반기의 국민연금 기준소득월액 상·하한은 미등록입니다. 고지 금액을 직접 입력하세요.';
+  :annual
+   ?['1','2'].map((part,index)=>{
+    const [min,max,basisPoints]=taxView.pension_periods[`${year.value}-${part}`];
+    return `${index===0?'1~6월':'7~12월'} ${money(min)}~${money(max)} · ${basisPoints/100}%`;
+   }).join(' / ')+' · 해당 월 국민연금액을 직접 입력하세요.'
+   :'이 반기의 국민연금 기준소득월액 상·하한은 미등록입니다. 고지 금액을 직접 입력하세요.';
  $('[data-salary-result]',form).textContent='';
  if(snapshot) showSalaryResult(form,snapshot.estimate,snapshot.saved_at);
+ else if(legacy) $('[data-salary-result]',form).textContent='최근 저장한 반기 입력값을 불러왔습니다. 확인 후 연도 기록으로 저장하세요.';
 }
 async function calculateTaxSalary(form,save) {
  const period=salaryPeriod(form);
  const previous=taxView.salary_snapshots[period];
  const editing=form.dataset.editing==='true';
  if (previous && !editing) return;
- if (save && !confirm(editing?'이 반기의 저장 기록을 수정할까요?':'이 반기의 입력과 계산 결과를 저장할까요?')) return;
+ if (save && !confirm(editing?'이 기간의 저장 기록을 수정할까요?':'이 기간의 입력과 계산 결과를 저장할까요?')) return;
  const buttons=form.querySelectorAll('button[type="submit"], [data-salary-cancel]');
  for(const button of buttons) button.disabled=true;
  const result=$('[data-salary-result]',form);
@@ -1102,7 +1115,7 @@ async function calculateTaxSalary(form,save) {
   const {half,pension_base,...amounts}=fields;
   if(save) {
    const snapshot=await api('/tax-settlement/salary-snapshots','POST',
-    {...amounts,half,pension_base:pension_base===''?null:Number(pension_base),
+    {...amounts,half:period.endsWith('-all')?'all':half,pension_base:pension_base===''?null:Number(pension_base),
      expected_revision:previous?previous.revision ?? 0:null});
    taxView.salary_snapshots[period]=snapshot;
    if(salaryPeriod(form)===period) showSalaryPeriod(form);

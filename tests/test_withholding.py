@@ -78,3 +78,18 @@ def test_salary_snapshot_freezes_taxes_and_pension_rules_by_half(client, send, m
     year = client.get('/api/v1/tax-settlement?year=2026').json['data']
     assert year['salary_snapshots'] == {'2026-1': updated.json['data'], '2026-2': second.json['data']}
     assert 'salary_estimate/' not in client.get('/api/v1/settings').text
+
+
+def test_salary_snapshots_use_annual_records_for_2024_and_2025(client, send):
+    path = '/tax-settlement/salary-snapshots'
+    amounts = dict.fromkeys(SALARY_ESTIMATE_FIELDS, 0)
+    payload = dict(amounts, family_count=1, base_salary=2_000_000, half='all')
+    for year in ('2024', '2025'):
+        result = send(path, {**payload, 'year': year})
+        assert result.status_code == 201
+        assert result.json['data']['inputs']['half'] == 'all'
+        assert send(path, {**payload, 'year': year, 'half': '1'}).status_code == 422
+        assert send(path, {**payload, 'year': year, 'expected_revision': 1}).status_code == 200
+    assert send(path, {**payload, 'year': '2026'}).status_code == 422
+    snapshots = client.get('/api/v1/tax-settlement?year=2025').json['data']['salary_snapshots']
+    assert set(snapshots) == {'2024-all', '2025-all'}

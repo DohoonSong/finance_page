@@ -1013,7 +1013,7 @@ function taxSalaryEstimate(year,month,years,overtimeDivisor) {
  </div>`;
  const fields=groups.map(([label,keys])=>`<fieldset><legend>${label}</legend><div class="form-grid">
   ${keys.map(key=>key==='overtime_pay'
-   ?`<label for="salary-overtime">연근수당 (기본급의 ${100/overtimeDivisor}%)<input id="salary-overtime"
+   ?`<label for="salary-overtime">연근수당 (${100/overtimeDivisor}% · 10원 단위 올림)<input id="salary-overtime"
      type="number" readonly></label>`
    :`<label>${taxLabels[key]} (원)<input type="number" name="${key}" step="1"
      min="${adjustments.includes(key)?-9000000000000:0}" max="9000000000000"
@@ -1036,6 +1036,9 @@ function taxSalaryEstimate(year,month,years,overtimeDivisor) {
   <div data-salary-result aria-live="polite"></div>
  </form>`,'',`입력 시작값은 선택 반기의 가장 최근 정기급여입니다. 급여명세가 없는 반기는 직접 입력하세요.
   반기마다 한 건을 고정 저장할 수 있습니다. 저장 후에는 해당 입력과 계산 결과를 그대로 조회합니다. 보험료와 기타 차감은 직접 조정할 수 있습니다. 건보·요양 정산의 시작값은 0원입니다. 소득세와 지방소득세는 비과세 식대를 제외한 총급여에 2026년 3월 간이세액표, 원천징수 100%를 적용합니다. 2024·2025·2027년은 해당 연도 표가 등록될 때까지 이 표로 참고 계산합니다. 자녀별 추가 차감은 적용하지 않습니다.`);
+}
+function salaryOvertime(form) {
+ return Math.ceil(form.elements.base_salary.valueAsNumber/(Number(form.dataset.overtimeDivisor)*10))*10;
 }
 function salaryPeriod(form) {
  return `${form.elements.year.value}-${form.elements.half.value}`;
@@ -1062,7 +1065,7 @@ function showSalaryPeriod(form) {
   input.disabled=Boolean(snapshot);
  }
  $('#salary-overtime',form).value=snapshot?snapshot.estimate.overtime_pay
-  :Math.round(form.elements.base_salary.valueAsNumber/Number(form.dataset.overtimeDivisor));
+  :salaryOvertime(form);
  for(const button of form.querySelectorAll('button[type="submit"]')) button.disabled=Boolean(snapshot);
  $('[data-salary-pension]',form).disabled=!rule || Boolean(snapshot);
  $('[data-pension-rule]',form).textContent=rule
@@ -2284,10 +2287,10 @@ async function saveMapleChecks(button) {
  }
 }
 workspace.addEventListener('input',e=>{
- const {id,value,form,name,valueAsNumber}=e.target;
+ const {id,value,form,name}=e.target;
  if (form?.id==='tax-salary-estimate' && name==='base_salary') {
   $('#salary-overtime',form).value=e.target.validity.valid
-   ?Math.round(valueAsNumber/Number(form.dataset.overtimeDivisor)):'';
+   ?salaryOvertime(form):'';
   return;
  }
  if (id==='maple-monthly-count') {

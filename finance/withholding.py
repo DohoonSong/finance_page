@@ -96,7 +96,8 @@ def estimate_monthly_salary(year, family_count, amounts):
         minimum = -9_000_000_000_000 if field in ('health_adjustment', 'care_adjustment') else 0
         if type(value) is not int or not minimum <= value <= 9_000_000_000_000:
             raise AppError('급여와 차감 항목 금액을 원 단위 정수로 입력하세요.', 422)
-    overtime = (amounts['base_salary'] + SALARY_OVERTIME_DIVISOR // 2) // SALARY_OVERTIME_DIVISOR
+    overtime_unit = SALARY_OVERTIME_DIVISOR * 10
+    overtime = (amounts['base_salary'] + overtime_unit - 1) // overtime_unit * 10
     gross = amounts['base_salary'] + overtime + amounts['other_pay']
     income_tax, local_tax = monthly_withholding(gross, family_count)
     insurance = sum(amounts[field] for field in SALARY_ESTIMATE_FIELDS[3:9])

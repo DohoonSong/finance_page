@@ -27,7 +27,7 @@ def test_extra_payments_are_incremental_in_sheet_order_with_local_tax_per_paymen
 def test_salary_estimate_uses_taxable_pay_and_editable_insurance_in_read_only_mode(app, send):
     app.config['WRITES_ENABLED'] = False
     amounts = dict.fromkeys(SALARY_ESTIMATE_FIELDS, 0)
-    amounts.update(base_salary=1_760_004, other_pay=19_995,
+    amounts.update(base_salary=1_760_004, other_pay=19_986,
                    tax_free_meals=200_000, national_pension=90_000, health_insurance=70_000,
                    long_term_care=9_000, employment_insurance=18_000, care_adjustment=-1_000,
                    company_loan_deduction=30_000)
@@ -36,7 +36,7 @@ def test_salary_estimate_uses_taxable_pay_and_editable_insurance_in_read_only_mo
     response = send(path, payload)
     assert response.status_code == 200
     assert response.json['data'] == dict(year='2026', withholding_reference='2026년 3월 간이세액표',
-                                         gross_pay=2_000_000, overtime_pay=220_001, insurance_total=186_000,
+                                         gross_pay=2_000_000, overtime_pay=220_010, insurance_total=186_000,
                                          income_tax=14_750, local_income_tax=1_470,
                                          total_deductions=232_220, net_pay=1_967_780)
     for year in ('2024', '2025', '2027'):
@@ -57,6 +57,7 @@ def test_salary_snapshot_freezes_taxes_and_pension_rules_by_half(client, send, m
     payload.update(year='2026', half='1', family_count=1, base_salary=2_000_000, pension_base=2_000_000)
     first = send(path, payload, rid='salary-half-one')
     assert first.status_code == 201
+    assert first.json['data']['estimate']['overtime_pay'] == 250_000
     assert first.json['data']['pension_rule'] == [400_000, 6_370_000, 475]
     assert send(path, payload, rid='salary-half-one').json['data'] == first.json['data']
     assert send(path, {**payload, 'base_salary': 3_000_000}).status_code == 409

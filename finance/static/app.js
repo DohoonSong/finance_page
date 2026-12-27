@@ -1003,13 +1003,24 @@ function taxSalaryEstimate(year,month,payroll,withholding,years,overtimeDivisor)
   ['4대보험 예상액',['national_pension','health_insurance','long_term_care','employment_insurance']],
   ['추가 차감',['health_adjustment','care_adjustment','company_loan_deduction']],
  ];
+ const insuranceNotes=`<div class="section-note salary-insurance-notes">
+  <p>직장가입자 근로자 부담분 참고입니다. 요율로 예상액을 계산한 뒤 해당 칸에 원 단위로 입력하세요.</p>
+  <ul>
+   <li>국민연금 = 기준소득월액 × 근로자 부담률. 2024·2025년 4.5%, 2026년 4.75%, 2027년 5%. 해당 월의 기준소득월액 상·하한을 적용합니다.</li>
+   <li>건강보험 = 보수월액 × 근로자 부담률. 2024·2025년 3.545%, 2026년 3.595%.</li>
+   <li>장기요양 = 본인 부담 건강보험료 × 장기요양 비율. 2024·2025년 12.95%, 2026년 13.14%.</li>
+   <li>고용보험 = 고용보험 산정 보수 × 0.9% (실업급여 근로자 부담분). 산재보험은 사업주 부담입니다.</li>
+  </ul>
+  <p>기준소득월액과 보수월액은 급여 총액과 다를 수 있습니다. 2027년 건강보험·장기요양은 해당 연도의 고지 요율을 확인하고, 건보·요양 정산액은 아래 추가 차감에 입력하세요.</p>
+ </div>`;
  const fields=groups.map(([label,keys])=>`<fieldset><legend>${label}</legend><div class="form-grid">
   ${keys.map(key=>key==='overtime_pay'
    ?`<label for="salary-overtime">연근수당 (기본급의 ${100/overtimeDivisor}%)<input id="salary-overtime"
      type="number" value="${Math.round((previous?.base_salary ?? 0)/overtimeDivisor)}" readonly></label>`
    :`<label>${taxLabels[key]} (원)<input type="number" name="${key}" step="1"
      min="${adjustments.includes(key)?-9000000000000:0}" max="9000000000000"
-     value="${esc(adjustments.includes(key)?0:previous?.[key] ?? 0)}" required></label>`).join('')}</div></fieldset>`).join('');
+     value="${esc(adjustments.includes(key)?0:previous?.[key] ?? 0)}" required></label>`).join('')}</div>
+  ${keys.includes('national_pension')?insuranceNotes:''}</fieldset>`).join('');
  return panel(title,`<form id="tax-salary-estimate" data-overtime-divisor="${overtimeDivisor}">
   <label>계산 연도<select name="year">${years.map(option=>
    `<option value="${esc(option)}" ${option===selectedYear?'selected':''}>${esc(option)}년</option>`).join('')}</select></label>

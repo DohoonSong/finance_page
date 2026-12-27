@@ -1002,7 +1002,7 @@ function taxSalaryEstimate(year,month,years,overtimeDivisor) {
   ['추가 차감',['health_adjustment','care_adjustment','company_loan_deduction']],
  ];
  const insuranceNotes=`<div class="section-note salary-insurance-notes">
-  <p>직장가입자 근로자 부담분 참고입니다. 요율로 예상액을 계산한 뒤 해당 칸에 원 단위로 입력하세요.</p>
+  <p>입력한 기준소득월액을 건강보험 보수월액과 고용보험 산정 보수에도 공통으로 적용합니다. 채운 예상액은 실제 고지액에 맞게 수정할 수 있습니다.</p>
   <ul>
    <li>국민연금 = 기준소득월액 × 근로자 부담률. 2024·2025년 4.5%, 2026년 4.75%, 2027년 5%. 해당 월의 기준소득월액 상·하한을 적용합니다.</li>
    <li>건강보험 = 보수월액 × 근로자 부담률. 2024·2025년 3.545%, 2026년 3.595%.</li>
@@ -1019,8 +1019,8 @@ function taxSalaryEstimate(year,month,years,overtimeDivisor) {
      min="${adjustments.includes(key)?-9000000000000:0}" max="9000000000000"
      required></label>`).join('')}</div>
   ${keys.includes('national_pension')?`<div class="form-grid salary-insurance-notes">
-   <label>국민연금 기준소득월액 (원)<input name="pension_base" type="number" min="0" max="9000000000000" step="1"></label>
-   <div><button type="button" data-salary-pension>국민연금 예상액 채우기</button></div>
+   <label>기준소득월액 (원)<input name="pension_base" type="number" min="0" max="9000000000000" step="1"></label>
+   <div><button type="button" data-salary-insurance>4대보험 예상액 채우기</button></div>
   </div><p class="section-note" data-pension-rule></p>${insuranceNotes}`:''}</fieldset>`).join('');
  return panel(title,`<form id="tax-salary-estimate" data-overtime-divisor="${overtimeDivisor}">
   <label>계산 연도<select name="year">${years.map(option=>
@@ -1046,6 +1046,40 @@ function salaryPeriod(form) {
  const {year,half}=form.elements;
  return `${year.value}-${Number(year.value)<=2025?'all':half.value}`;
 }
+function salaryInsuranceRules(form) {
+ const year=form.elements.year.value;
+ const period=salaryPeriod(form);
+ const annual=period.endsWith('-all');
+ const pensionRules=taxView.pension_periods;
+ const savedRule=taxView.salary_snapshots[period]?.pension_rule;
+ const pension=pensionRules[annual?`${year}-2`:period];
+ const limits=savedRule || pension || pensionRules['2027-1'];
+ const health=Number(year)<=2025?3545:3595;
+ const care=Number(year)<=2025?1295:1314;
+ const reference=[
+  annual?'국민연금은 해당 연도 7~12월 상·하한 사용':'',
+  !pension && !savedRule?'국민연금은 2027년 상반기 상·하한을 참고 적용':'',
+  year==='2027'?'건강보험·장기요양은 2026년 요율을 참고 적용':'',
+ ].filter(Boolean).join(' · ');
+ return {limits,health,care,reference};
+}
+function fillSalaryInsurance(form) {
+ const input=form.elements.pension_base;
+ if (input.value==='' || !input.reportValidity()) {
+  input.focus();
+  return;
+ }
+ const {limits:[minimum,maximum,pensionRate],health,care}=salaryInsuranceRules(form);
+ const income=input.valueAsNumber;
+ const pensionBase=Math.min(maximum,Math.max(minimum,Math.floor(income/1000)*1000));
+ const floorToTen=(base,rate,scale)=>Number(BigInt(base)*BigInt(rate)/(BigInt(scale)*10n)*10n);
+ const healthAmount=floorToTen(income,health,100000);
+ form.elements.national_pension.value=floorToTen(pensionBase,pensionRate,10000);
+ form.elements.health_insurance.value=healthAmount;
+ form.elements.long_term_care.value=floorToTen(healthAmount,care,10000);
+ form.elements.employment_insurance.value=floorToTen(income,90,10000);
+ $('[data-salary-result]',form).textContent='';
+}
 function showSalaryResult(form,estimate,savedAt='') {
  const rows=[['총급여',estimate.gross_pay],['4대보험 합계 (정산 포함)',estimate.insurance_total],
   ['예상 소득세',estimate.income_tax],['예상 지방소득세',estimate.local_income_tax],
@@ -1067,7 +1101,7 @@ function showSalaryPeriod(form,editing=false) {
  form.dataset.editing=String(editing);
  const locked=Boolean(snapshot) && !editing;
  form.dataset.locked=String(locked);
- const rule=snapshot?snapshot.pension_rule:taxView.pension_periods[period];
+ const {limits:[minimum,maximum,rate],reference}=salaryInsuranceRules(form);
  const payroll=taxView.payroll.filter(row=>row.payment_type==='regular' && row.month.startsWith(year.value+'-')
   && (annual || (Number(row.month.slice(5))<=6)===(half.value==='1'))).sort((a,b)=>b.month.localeCompare(a.month))[0];
  for (const input of form.querySelectorAll('input[name]')) {
@@ -1086,15 +1120,10 @@ function showSalaryPeriod(form,editing=false) {
   cancel.hidden=!editing;
   cancel.disabled=false;
  }
- $('[data-salary-pension]',form).disabled=!rule || locked;
- $('[data-pension-rule]',form).textContent=rule
-  ?`이 반기 국민연금 기준소득월액: ${money(rule[0])}~${money(rule[1])} · 근로자 부담 ${rule[2]/100}%`
-  :annual
-   ?['1','2'].map((part,index)=>{
-    const [min,max,basisPoints]=taxView.pension_periods[`${year.value}-${part}`];
-    return `${index===0?'1~6월':'7~12월'} ${money(min)}~${money(max)} · ${basisPoints/100}%`;
-   }).join(' / ')+' · 해당 월 국민연금액을 직접 입력하세요.'
-   :'이 반기의 국민연금 기준소득월액 상·하한은 미등록입니다. 고지 금액을 직접 입력하세요.';
+ $('[data-salary-insurance]',form).disabled=locked;
+ $('[data-pension-rule]',form).textContent=
+  `예상액 계산 기준 · 국민연금 상·하한 ${money(minimum)}~${money(maximum)} · 근로자 부담 ${rate/100}%`
+  +(reference?` · ${reference}`:'');
  $('[data-salary-result]',form).textContent='';
  if(snapshot) showSalaryResult(form,snapshot.estimate,snapshot.saved_at);
  else if(legacy) $('[data-salary-result]',form).textContent='최근 저장한 반기 입력값을 불러왔습니다. 확인 후 연도 기록으로 저장하세요.';
@@ -1935,18 +1964,8 @@ workspace.addEventListener('click',async e=>{
   showSalaryPeriod(el.form,el.hasAttribute('data-salary-edit'));
   return;
  }
- if (el.hasAttribute('data-salary-pension')) {
-  const form=el.form;
-  const input=form.elements.pension_base;
-  if (input.value==='' || !input.reportValidity()) {
-   input.focus();
-   return;
-  }
-  const period=salaryPeriod(form);
-  const saved=taxView.salary_snapshots[period];
-  const [minimum,maximum,basisPoints]=saved?saved.pension_rule:taxView.pension_periods[period];
-  const base=Math.min(maximum,Math.max(minimum,Math.floor(input.valueAsNumber/1000)*1000));
-  form.elements.national_pension.value=Math.floor(base*basisPoints/100000)*10;
+ if (el.hasAttribute('data-salary-insurance')) {
+  fillSalaryInsurance(el.form);
   return;
  }
  if (el.matches('.page-tabs [role="tab"]')) {

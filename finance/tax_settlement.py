@@ -35,7 +35,9 @@ ANNUAL_INPUTS = {
     'special_paid': ('납부특례세액', '실제 납부특례세액', 0),
     'pension_account': ('연금계좌 납입액', '공제 대상 연금계좌 납입액', 0),
     'education': ('교육비', '공제 대상 교육비 지출액', 0),
-    'donation': ('기부금', '공제 대상 기부금 지출액', 0),
+    'donation': ('기부금', '올해 납부한 적격 종교단체 기부금', 0),
+    'donation_carry_in': ('기부금 전년 이월 잔액', '유효기간 내 과거 이월 기부금 합계', 0),
+    'donation_applied': ('기부금 올해 적용 요청액', '비우면 한도 내에서 최대 적용', 0),
     'insurance': ('보험료', '공제 대상 보장성 보험료 납입액', 0),
     'medical': ('의료비', '총급여 기준 차감 전 공제 대상 의료비 지출액', 0),
     'rent': ('월세액', '공제 대상 월세 납부액', 0),
@@ -95,6 +97,20 @@ def card_deductions(gross, credit, debit, cash, special, rule_for, *, transit=0,
     return {'general': general, 'additional': additional, 'total': general + additional,
             'threshold': threshold, 'general_limit': general_limit, 'ordinary_subtotal': ordinary,
             'special_in_general': max(Decimal(0), general - ordinary), **amounts}
+
+
+def donation_allocation(earned, rule, current, carry_in, requested):
+    limit = max(0, whole(earned * decimal(rule['base_krw'])))
+    carried = whole(carry_in)
+    available = whole(current) + carried
+    maximum = min(available, limit)
+    applied = maximum if requested in (None, '') else min(maximum, whole(decimal(requested)))
+    carried_applied = min(carried, applied)
+    return {
+        'limit': limit, 'maximum': maximum, 'applied': applied,
+        'carry_applied': carried_applied, 'current_applied': applied - carried_applied,
+        'limit_excess': available - maximum, 'unapplied': available - applied,
+    }
 
 
 def calculate(payroll, activity, rules, inputs, applied=None):
@@ -210,13 +226,16 @@ def calculate(payroll, activity, rules, inputs, applied=None):
 
     pension = rule_for('pension_credit', gross)
     donation = rule_for('donation_credit')
+    donation_amounts = donation_allocation(
+        earned, donation, entered('기부금'), entered('기부금 전년 이월 잔액'), inputs.get('기부금 올해 적용 요청액'),
+    )
     insurance = rule_for('insurance_credit')
     medical = rule_for('medical_credit')
     credit_breakdown = {
         'earned_income': work_credit,
         'pension_account': min(entered('연금계좌 납입액'), decimal(pension['limit_krw'])) * decimal(pension['rate']),
         'education': entered('교육비') * rate('education_credit'),
-        'donation': min(entered('기부금'), earned * decimal(donation['base_krw'])) * decimal(donation['rate']),
+        'donation': donation_amounts['applied'] * decimal(donation['rate']),
         'insurance': min(entered('보험료'), decimal(insurance['limit_krw'])) * decimal(insurance['rate']),
         'medical': max(0, entered('의료비') - gross * decimal(medical['base_krw'])) * decimal(medical['rate']),
         'rent': entered('월세액') * rate('rent_credit'),
@@ -247,6 +266,7 @@ def calculate(payroll, activity, rules, inputs, applied=None):
                     'traditional_market', 'public_transit', 'culture_spending')}},
                 calculated_tax=calculated, tax_reduction=whole(reduction), credits=whole(credits),
                 credit_breakdown={key: whole(value) for key, value in credit_breakdown.items()},
+                donation_breakdown=donation_amounts,
                 decided_tax=due, local_tax=local_due,
                 prepaid_tax=whole(paid + local_paid), special_paid=whole(special_paid), refund=refund)
 
@@ -278,12 +298,15 @@ def annual_input_state(rows, year):
     inputs = {}
     for field, (label, basis, minimum) in ANNUAL_INPUTS.items():
         row, override = overrides.get(field, (None, None))
-        if override not in (None, ''):
+        optional = field == 'donation_applied'
+        if optional and override == 'auto':
+            annual.pop(label, None)
+        elif override not in (None, ''):
             annual[label] = override
         value = annual.get(label)
         inputs[field] = {
             'label': label, 'basis': basis, 'minimum': minimum,
-            'value': whole(decimal(value)) if value not in (None, '') else minimum,
+            'value': whole(decimal(value)) if value not in (None, '') else (None if optional else minimum),
             'version': sha256(json.dumps([value, row], ensure_ascii=False).encode()).hexdigest(),
         }
     return annual, inputs, overrides
@@ -293,7 +316,9 @@ def edit_tax_annual(book, year, field, version, value):
     if not isinstance(field, str) or field not in ANNUAL_INPUTS:
         raise AppError('직접 수정할 수 있는 공제 근거액을 선택하세요.', 422)
     minimum = ANNUAL_INPUTS[field][2]
-    if type(value) is not int or not minimum <= value <= 9_000_000_000_000:
+    if field == 'donation_applied' and value is None:
+        value = 'auto'
+    elif type(value) is not int or not minimum <= value <= 9_000_000_000_000:
         raise AppError('공제 근거액은 허용 범위의 정수로 입력하세요.', 422)
     rows = read_tax_ranges(book, (ANNUAL_RANGE,))[0]
     if not rows or len(rows[0]) < 2:

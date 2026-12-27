@@ -777,6 +777,9 @@ const taxRuleLabels={
  insurance_credit:'보험료', medical_credit:'의료비', rent_credit:'월세액',
 };
 const religiousDonationBasis='적격 종교단체 일반기부금(십일조·헌금)만 낸 경우, 공제 대상 기부금 한도는 근로소득금액(총급여액 − 근로소득공제)에서 특례기부금을 뺀 금액의 10%입니다. 종교단체 외 일반기부금도 있으면 별도 합산 한도를 적용합니다. (소득세법 제59조의4 제4항 제2호 가목)';
+const rentEligibilityBasis='일반 요건: 과세기간 말 무주택 세대의 근로소득자(세대원은 세대주가 관련 주택자금 공제를 받지 않는 등 요건 충족). 총급여 8,000만 원 이하이고 종합소득금액 7,000만 원 이하. 국민주택규모 이하 또는 기준시가 4억 원 이하 주택(주거용 오피스텔·고시원 포함)이며, 임대차계약서와 주민등록 주소가 일치해야 합니다. 본인 또는 기본공제 대상자가 계약하고, 월세 납부를 증빙해야 합니다. 연간 적격 월세 1,000만 원 한도에서 15%를 적용하며, 총급여 5,500만 원 이하(종합소득금액 4,500만 원 이하)는 17%입니다.';
+const rentEligibilitySources='<a href="https://www.law.go.kr/법령/조세특례제한법/제95조의2" target="_blank" rel="noopener noreferrer">조세특례제한법 제95조의2</a> · <a href="https://www.law.go.kr/법령/조세특례제한법시행령/제95조" target="_blank" rel="noopener noreferrer">시행령 제95조</a>';
+const donationCarryBasis='유효한 과거 이월분부터 적용합니다. 한도 초과 잔액은 이월 예상액으로 표시합니다. 10년 이월 가능 기간은 기부연도별로 확인해 유효한 잔액만 입력하세요. 결정세액 부족으로 공제받지 못한 금액은 이 화면의 한도 초과액에 포함되지 않습니다.';
 const taxRuleBasis={
  earned_income_deduction:'총급여 구간과 구간별 초과액', income_tax:'과세표준 구간과 구간별 초과액',
  personal_deduction:'본인과 공제 대상 가족 인원', housing_savings:'총급여로 자격 판단 · 적격 저축 납입액에 적용',
@@ -788,7 +791,7 @@ const taxRuleBasis={
  earned_credit_cap:'총급여 구간별 상한', pension_credit:'총급여로 세율 구간 결정 · 적격 연금계좌 납입액에 적용',
  education_credit:'적격 교육비 지출액', donation_credit:religiousDonationBasis,
  insurance_credit:'적격 보장성 보험료', medical_credit:'총급여 기준 문턱을 넘는 적격 의료비',
- rent_credit:'적격 월세액',
+ rent_credit:'적격 월세 납부액 · 계약서, 주민등록등본, 납부 증빙으로 확인',
 };
 function personalDeductionCases(unit,count) {
  const counts=[1,2,3,4,5,6];
@@ -811,7 +814,7 @@ function taxRuleGroups(rules,summary) {
   const cases=rule.rule_key==='personal_deduction'?personalDeductionCases(Number(rule.base_krw),summary?.personal_count):'';
   const basis=basisLabel ?? taxRuleBasis[rule.rule_key];
   return `<details class="actual-table tax-rule"><summary>${esc(label)}${basis?` <small>· ${esc(basis)}</small>`:''}</summary>
-   ${taxRuleTable(entries)}${cases}</details>`;
+   ${taxRuleTable(entries)}${cases}${rule.rule_key==='rent_credit'?taxBasisMarkup(rentEligibilityBasis)+rentEligibilitySources:''}</details>`;
  };
  const groups=[];
  for (const [label,entries] of children) {
@@ -887,7 +890,7 @@ function taxBasisMarkup(basis) {
 function taxAnnualControl(field,inputs,canEdit,label='') {
  const input=inputs[field];
  if (!input) return label;
- const value=field==='personal_count'?`${input.value}명`:money(input.value);
+ const value=input.value==null?'자동':field==='personal_count'?`${input.value}명`:money(input.value);
  const basis=taxBasisMarkup(`${input.basis} ${value}`);
  const button=canEdit
   ?`<button class="tax-input-edit" type="button" data-tax-annual="${field}" aria-label="${esc(input.label)} 수정">수정</button>`:'';
@@ -930,6 +933,7 @@ function taxEstimateLabel(key,label,summary,rules,inputs,canEdit) {
  if (key==='card_deduction' && summary.card_breakdown) return taxCardEstimate(summary,rules);
  const insurance=summary.insurance_breakdown || {};
  const credits=summary.credit_breakdown || {};
+ const donation=summary.donation_breakdown || {};
  const breakdowns={
   social_deduction:[['국민연금',insurance.national_pension],['건강보험 (건보정산 포함)',insurance.health_insurance],
    ['장기요양보험 (요양정산 포함)',insurance.long_term_care],['고용보험',insurance.employment_insurance]],
@@ -942,8 +946,14 @@ function taxEstimateLabel(key,label,summary,rules,inputs,canEdit) {
     taxRangeLabel(rules,['earned_credit_cap'],'한도 적용 총급여액'),
     taxRangeLabel(rules,['earned_credit_low','earned_credit_high'],'공제율 적용 산출세액'),
    ].filter(Boolean).join(' / ')],['연금계좌',credits.pension_account,taxRangeLabel(rules,['pension_credit'],'총급여액'),'pension_account'],
-   ['교육비',credits.education,'','education'],['기부금',credits.donation,religiousDonationBasis,'donation'],
-   ['보험료',credits.insurance,'','insurance'],['의료비',credits.medical,'','medical'],['월세액',credits.rent,'','rent']],
+   ['교육비',credits.education,'','education'],['기부금 세액공제',credits.donation,religiousDonationBasis,'donation'],
+   ['기부금 공제 대상 한도',donation.limit],['올해 적용 가능한 최대 기부금',donation.maximum],
+   ['과거 이월분 적용액',donation.carry_applied,'','donation_carry_in'],
+   ['올해 납부분 적용액',donation.current_applied],
+   ['올해 적용된 기부금 합계',donation.applied,'','donation_applied'],
+   ['한도 초과 이월 예상액',donation.limit_excess,donationCarryBasis],
+   ['총 미적용 잔액',donation.unapplied,'한도 초과분과 적용 요청액을 낮춰 남겨둔 금액의 합계입니다.'],
+   ['보험료',credits.insurance,'','insurance'],['의료비',credits.medical,'','medical'],['월세액',credits.rent,rentEligibilityBasis,'rent']],
  };
  const rows=breakdowns[key];
  if (!rows) {
@@ -957,7 +967,7 @@ function taxEstimateLabel(key,label,summary,rules,inputs,canEdit) {
   return label+control(key);
  }
  return `<details><summary>${label}</summary><dl class="tax-amount-details">
-  ${rows.map(([name,amount,basis,field])=>`<div><dt>${name}${taxBasisMarkup(basis)}${control(field)}</dt><dd>${amount==null?'—':money(amount)}</dd></div>`).join('')}</dl>
+  ${rows.map(([name,amount,basis,field])=>`<div><dt>${name}${taxBasisMarkup(basis)}${field==='rent'?rentEligibilitySources:''}${control(field)}</dt><dd>${amount==null?'—':money(amount)}</dd></div>`).join('')}</dl>
   ${key==='credits'?'<p class="caption">합계는 원 미만 절사 전 금액으로 계산합니다.</p>':''}</details>`;
 }
 function taxReferenceSummary(activity,summary) {
@@ -1089,12 +1099,13 @@ function openTaxAnnual(field) {
  $('#editor-error').textContent='';
  const unit=field==='personal_count'?'명':'원';
  $('#editor-fields').innerHTML=`<label>${esc(input.basis)} (${unit})
-  <input name="annual-value" type="number" step="1" min="${input.minimum}" max="9000000000000" value="${esc(input.value)}" required></label>`;
+  <input name="annual-value" type="number" step="1" min="${input.minimum}" max="9000000000000" value="${esc(input.value)}" ${field==='donation_applied'?'':'required'}></label>`;
  $('#editor').showModal();
 }
 async function saveTaxAnnual(form) {
  const {year,field,version}=editor;
- const value=$('[name="annual-value"]',form).valueAsNumber;
+ const input=$('[name="annual-value"]',form);
+ const value=field==='donation_applied' && input.value===''?null:input.valueAsNumber;
  await api('/tax-settlement/annual/'+year,'PATCH',{field,version,value});
  $('#editor').close();
  message('공제 근거액을 저장했습니다.');

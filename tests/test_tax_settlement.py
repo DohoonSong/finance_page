@@ -309,3 +309,42 @@ def test_delete_single_payroll_payment_preserves_row_positions_and_can_retry(fie
     assert list(indexed_tax_rows(sheet, 'payroll')) == [3]
     delete_tax_payment(book, '2026-11', 2, version)
     book.batch_update.assert_called_once()
+
+
+def test_religious_donation_limit_applies_carryover_first_and_shows_unused_balance():
+    from decimal import Decimal
+
+    from finance.tax_settlement import donation_allocation
+
+    rule = {'base_krw': '0.10'}
+    earned, current, carried = map(Decimal, (48_000_009, 5_000_000, 1_000_000))
+    assert donation_allocation(earned, rule, current, carried, None) == {
+        'limit': 4_800_000, 'maximum': 4_800_000, 'applied': 4_800_000,
+        'carry_applied': 1_000_000, 'current_applied': 3_800_000,
+        'limit_excess': 1_200_000, 'unapplied': 1_200_000,
+    }
+    assert donation_allocation(earned, rule, current, carried, 700_000) == {
+        'limit': 4_800_000, 'maximum': 4_800_000, 'applied': 700_000,
+        'carry_applied': 700_000, 'current_applied': 0,
+        'limit_excess': 1_200_000, 'unapplied': 5_300_000,
+    }
+    assert donation_allocation(earned, rule, current, carried, 9_000_000)['applied'] == 4_800_000
+    assert donation_allocation(earned, rule, current, carried, 0)['applied'] == 0
+
+
+def test_donation_applied_amount_can_return_to_auto():
+    from finance.tax_settlement import annual_input_state, edit_tax_annual
+
+    book = Mock()
+    key = 'app:annual:2026:donation_applied'
+    rows = [['item', 'value'], [key, 400_000]]
+    book.values_batch_get.return_value = {'valueRanges': [{'values': rows}]}
+    _, fields, _ = annual_input_state(rows, '2026')
+    edit_tax_annual(book, '2026', 'donation_applied', fields['donation_applied']['version'], None)
+    book.values_update.assert_called_once_with(
+        "'tax_annual'!B2", params={'valueInputOption': 'RAW'}, body={'values': [['auto']]},
+    )
+    rows[1][1] = 'auto'
+    annual, fields, _ = annual_input_state(rows, '2026')
+    assert '기부금 올해 적용 요청액' not in annual
+    assert fields['donation_applied']['value'] is None

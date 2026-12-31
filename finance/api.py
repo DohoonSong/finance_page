@@ -14,7 +14,7 @@ from .deployment import deployment_config, latest_branch_commit
 from .expense_events import selected_events, set_event
 from .maple_bosses import add_boss, current_week, save_character_plan, set_cleared, set_weekly_boss, set_weekly_boss_batch, weekly_checklist
 from .schema import AppError
-from .services import (CATEGORY_TABLES, CLOSING_ACCOUNT_DETAIL, CLOSING_LOAN_TOTAL, DIVIDEND_GROUPS, SALARY_SNAPSHOT_PREFIX, TOSS_CATEGORIES, asset_balance_groups, assets_summary, budget_rows, budget_summary, close_preview, closing_balance_rows, copy_budget, create_dividend_batch, date_value, deposit_assets, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
+from .services import (CATEGORY_TABLES, CLOSING_ACCOUNT_DETAIL, CLOSING_LOAN_TOTAL, DIVIDEND_GROUPS, SALARY_SNAPSHOT_PREFIX, TOSS_CATEGORIES, asset_balance_groups, asset_item_rows, assets_summary, budget_rows, budget_summary, close_preview, closing_balance_rows, copy_budget, create_dividend_batch, date_value, deposit_assets, dividend_summary, effective_closings, finalize, investment_rows, lease_budget, load_recurring_budget, month_end, month_value, now, portfolio_summary, recurring_rows, reopen, save_recurring_from_budget, update_amount_batch, visible_settings, write_record)
 from .store import GoogleSheets, operation
 from .tax_settlement import delete_tax_payment, edit_tax_annual, edit_tax_month, load_tax_year
 
@@ -73,6 +73,8 @@ def records(resource, identifier=None):
     if request.method == 'GET':
         data = repository().read()
         rows = investment_rows(data, table) if table in CATEGORY_TABLES else data[table]
+        if resource == 'asset-items':
+            rows = asset_item_rows(data)
         if resource == 'budgets':
             rows = budget_rows(data, selected_month())
         if resource == 'recurring-items':

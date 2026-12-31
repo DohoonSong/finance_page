@@ -25,11 +25,12 @@ RECURRING_SOURCE_PREFIX = 'recurring_source/'
 EXPENSE_EVENT_PREFIX = 'expense_event/'
 MAPLE_BOSS_PREFIX = 'maple_boss/'
 SALARY_SNAPSHOT_PREFIX = 'salary_estimate/'
+LOAN_REPAYMENT_PREFIX = 'loan_repayment/'
 
 
 def visible_settings(data):
     return [row for row in data['settings']
-            if not str(row['key']).startswith((CATEGORY_PREFIX, BUDGET_CATEGORY_PREFIX, DIVIDEND_GROUP_PREFIX, RECURRING_SOURCE_PREFIX, EXPENSE_EVENT_PREFIX, MAPLE_BOSS_PREFIX, SALARY_SNAPSHOT_PREFIX))]
+            if not str(row['key']).startswith((CATEGORY_PREFIX, BUDGET_CATEGORY_PREFIX, DIVIDEND_GROUP_PREFIX, RECURRING_SOURCE_PREFIX, EXPENSE_EVENT_PREFIX, MAPLE_BOSS_PREFIX, SALARY_SNAPSHOT_PREFIX, LOAN_REPAYMENT_PREFIX))]
 
 
 def budget_categories(data):
@@ -204,15 +205,57 @@ def portfolio_summary(data, cutoff='9999-12-31', *, account_id=None, category=No
     return list(grouped.values())
 
 
+def repayment_account(account):
+    return account['type'] == 'other' and re.sub(r'\s+', '', account['name']) in (
+        '상환금', '상환금(원본자산항목)',
+    )
+
+
+def asset_item_rows(data):
+    repayment_accounts = {row['account_id'] for row in data['accounts'] if repayment_account(row)}
+    loans = {row['loan_id']: row['name'] for row in data['liabilities']}
+    links = {row['key'].removeprefix(LOAN_REPAYMENT_PREFIX): row['value']
+             for row in data['settings'] if row['key'].startswith(LOAN_REPAYMENT_PREFIX)}
+    result = []
+    for item in data['asset_items']:
+        if item['account_id'] in repayment_accounts:
+            name = re.sub(r'\s+', '', item['name'])
+            target = '전세대출' if name == '전세상환금' else name
+            matches = [identifier for identifier, label in loans.items() if re.sub(r'\s+', '', label) == target]
+            loan_id = links.get(item['asset_id'], matches[0] if len(matches) == 1 else '')
+            item = {**item, 'loan_id': loan_id, 'name': loans.get(loan_id, item['name']), 'repayment': True}
+        result.append(item)
+    return result
+
+
+def repayment_link_operation(index, asset_id, loan_id, stamp):
+    return operation('settings', index, {
+        'key': LOAN_REPAYMENT_PREFIX + asset_id, 'value': loan_id, 'value_type': 'string',
+        'description': '자산 상환금과 대출 연결', 'updated_at': stamp,
+    })
+
+
+def loan_repayment_rows(data, cutoff):
+    items = {row['asset_id']: row.get('loan_id') for row in asset_item_rows(data) if row.get('repayment')}
+    result = {}
+    for row in sorted(latest(data['asset_snapshots'], ('asset_id',), cutoff),
+                      key=lambda item: (item['date'], item['snapshot_id'])):
+        loan_id = items.get(row['asset_id'])
+        if loan_id:
+            result[loan_id] = row
+    return result
+
+
 def assets_summary(data, cutoff):
     accounts = {a['account_id']: a for a in data['accounts']}
     items = {a['asset_id']: a for a in data['asset_items']}
+    repayments = loan_repayment_rows(data, cutoff)
     groups = defaultdict(lambda: {'assets_total': 0, 'liabilities_total': 0, 'net_worth': 0})
     details = []
     for r in latest(data['asset_snapshots'], ('asset_id',), cutoff):
         item = items[r['asset_id']]
         account = accounts[item['account_id']]
-        if account['type'] in ('brokerage', 'retirement'):
+        if account['type'] in ('brokerage', 'retirement') or repayment_account(account):
             continue
         groups[account['currency']]['assets_total'] += int(r['amount'])
         details.append({'item_type': 'asset', 'item_id': r['asset_id'], 'amount': r['amount'], 'as_of_date': r['date'], 'source_ref': 'asset_snapshots/' + r['snapshot_id']})
@@ -220,12 +263,23 @@ def assets_summary(data, cutoff):
         groups[r['currency']]['assets_total'] += int(r['market_value'])
         details.append({'item_type': 'holding', 'item_id': r['holding_id'], 'amount': r['market_value'], 'as_of_date': r['date'], 'source_ref': 'holdings/' + r['holding_id']})
     for r in latest(data['liability_snapshots'], ('loan_id',), cutoff):
+        if r['loan_id'] in repayments:
+            continue
         groups['KRW']['liabilities_total'] += int(r['balance'])
         details.append({'item_type': 'liability', 'item_id': r['loan_id'], 'amount': r['balance'], 'as_of_date': r['date'], 'source_ref': 'liability_snapshots/' + r['snapshot_id']})
+    for loan in data['liabilities']:
+        loan_id = loan['loan_id']
+        if loan_id in repayments:
+            payment = repayments[loan_id]
+            balance = max(0, int(loan['original_principal']) - abs(int(payment['amount'])))
+            groups['KRW']['liabilities_total'] += balance
+            details.append({'item_type': 'liability', 'item_id': loan_id, 'amount': balance,
+                            'as_of_date': payment['date'], 'source_ref': 'asset_snapshots/' + payment['snapshot_id']})
     groups['KRW']  # Empty-state base currency.
     for group in groups.values():
         group['net_worth'] = group['assets_total'] - group['liabilities_total']
-    return {'date': cutoff, 'by_currency': dict(groups), 'details': details}
+    return {'date': cutoff, 'by_currency': dict(groups), 'details': details,
+            'loan_repayments': {loan_id: abs(int(row['amount'])) for loan_id, row in repayments.items()}}
 
 
 DEPOSIT_NAMES = ('주택청약저축', '신한운동화적금')
@@ -236,7 +290,7 @@ def deposit_assets(data):
     records = []
     for item in data['asset_items']:
         account = accounts[item['account_id']]
-        if account['type'] in ('brokerage', 'retirement'):
+        if account['type'] in ('brokerage', 'retirement') or repayment_account(account):
             continue
         name = str(item['name'])
         label = re.sub(r'\s+', '', f"{account['institution']}{name} {account['name']}")
@@ -374,7 +428,12 @@ def write_record(repo, rid, table, payload, method='POST', identifier=None, expe
                 snapshots, key = dependent
                 if any(row[key] == identifier for row in data[snapshots]):
                     raise AppError('연결된 잔액 기록을 먼저 삭제하세요.', 409, 'dependent_snapshots')
+            if table == 'liabilities' and any(row.get('loan_id') == identifier for row in asset_item_rows(data)):
+                raise AppError('연결된 상환금 자산을 먼저 삭제하세요.', 409)
             operations = [operation(table, row_for(raw, table, identifier), {})]
+            if table == 'asset_items':
+                operations.extend(operation('settings', i, {}) for i, row in enumerate(raw['settings'][1:], 2)
+                                  if row and row[0] == LOAN_REPAYMENT_PREFIX + identifier)
             if table == 'budget_items' and category_row is not None:
                 operations.append(operation('settings', category_row, {}))
             if table in (*CATEGORY_TABLES, 'recurring_items'):
@@ -398,12 +457,48 @@ def write_record(repo, rid, table, payload, method='POST', identifier=None, expe
             values = tuple(value.strip() for value in values)
             if values[1] and not values[0]:
                 raise AppError('3차 분류를 입력하려면 2차 분류가 필요합니다.')
+        repayment_loan = None
+        if table == 'asset_items':
+            loan_id = merged.pop('loan_id', None)
+            account = next((row for row in data['accounts'] if row['account_id'] == merged.get('account_id')), None)
+            if account and repayment_account(account):
+                items = asset_item_rows(data)
+                previous_loan = next((row.get('loan_id') for row in items if row['asset_id'] == identifier), None)
+                if loan_id is None:
+                    loan_id = previous_loan
+                if account['currency'] != 'KRW':
+                    raise AppError('원화 계좌에 대출 상환금을 기록하세요.')
+                if previous_loan and previous_loan != loan_id and any(
+                        row['asset_id'] == identifier for row in data['asset_snapshots']):
+                    raise AppError('상환 기록이 있는 자산의 연결 대출은 변경할 수 없습니다.', 409)
+                repayment_loan = next((row for row in data['liabilities'] if row['loan_id'] == loan_id and active(row)), None)
+                if not repayment_loan:
+                    raise AppError('상환금을 연결할 활성 대출을 선택하세요.')
+                if repayment_loan:
+                    if any(row.get('loan_id') == loan_id and row['asset_id'] != identifier for row in items):
+                        raise AppError('이미 이 대출에 연결된 상환금 자산이 있습니다.', 409)
+                    merged.update(name=repayment_loan['name'], category='other')
+            elif loan_id is not None:
+                raise AppError('상환금 계좌에서만 대출을 연결할 수 있습니다.')
         record = validate_record(table, merged, data, existing)
         stamp = now()
         record.update({SCHEMA[table][0]: identifier or str(uuid4()), 'created_at': existing.get('created_at', stamp) if existing else stamp, 'updated_at': stamp, 'version': int(existing['version']) + 1 if existing else 1})
         record = {k: record[k] for k in SCHEMA[table]}
         row = row_for(raw, table, identifier) if existing else len(raw[table]) + 1
         operations = [operation(table, row, record)]
+        if repayment_loan:
+            key = LOAN_REPAYMENT_PREFIX + record['asset_id']
+            index = next((i for i, entry in enumerate(raw['settings'][1:], 2) if entry and entry[0] == key),
+                         len(raw['settings']) + 1)
+            operations.append(repayment_link_operation(index, record['asset_id'], repayment_loan['loan_id'], stamp))
+            record['loan_id'] = repayment_loan['loan_id']
+            record['repayment'] = True
+        if table == 'liabilities' and existing and record['name'] != existing['name']:
+            saved_keys = {entry['key'] for entry in data['settings']}
+            inferred = [item['asset_id'] for item in asset_item_rows(data)
+                        if item.get('loan_id') == identifier and LOAN_REPAYMENT_PREFIX + item['asset_id'] not in saved_keys]
+            operations.extend(repayment_link_operation(index, asset_id, identifier, stamp)
+                              for index, asset_id in enumerate(inferred, len(raw['settings']) + 1))
         if table == 'budget_items':
             if values != previous:
                 operations.append(budget_category_operation(
@@ -655,6 +750,13 @@ def copy_budget(repo, rid, target, source, expected_version):
 CLOSING_ACCOUNT_DETAIL = 'closing_account'
 
 
+def closing_lease_budget(data, month, assets):
+    if any(loan['loan_id'] in assets.get('loan_repayments', {}) and '전세' in loan['name']
+           for loan in data['liabilities']):
+        return dict.fromkeys(('lease_loan', 'lease_repayment', 'lease_total'))
+    return lease_budget(data, month)
+
+
 def closing_account_details(data, month, assets):
     cutoff = month_end(month)
     accounts = {row['account_id']: row for row in data['accounts']}
@@ -666,7 +768,7 @@ def closing_account_details(data, month, assets):
         row = rows.setdefault((kind, identifier), {'kind': kind, 'name': name, 'currency': currency})
         row[field] = row.get(field, 0) + int(amount)
 
-    lease = lease_budget(data, month)
+    lease = closing_lease_budget(data, month, assets)
     for detail in assets['details']:
         identifier = detail['item_id']
         if detail['item_type'] == 'asset':
@@ -702,7 +804,7 @@ CLOSING_LOAN_TOTAL = 'closing_loan_total'
 
 
 def closing_loan_total(data, month, assets):
-    lease = lease_budget(data, month)
+    lease = closing_lease_budget(data, month, assets)
     recorded = assets['by_currency']['KRW']['liabilities_total']
     lease_ids = {row['loan_id'] for row in data['liabilities'] if '전세' in row['name']}
     recorded_lease = sum(int(row['amount']) for row in assets['details']
@@ -738,6 +840,8 @@ def close_preview(data, month):
         blockers.append('환율 정규화 정책이 없어 외화가 포함된 월은 마감할 수 없습니다.')
     for table, rows, key in (('asset_snapshots', data['asset_items'], 'asset_id'), ('liability_snapshots', data['liabilities'], 'loan_id')):
         present = {r[key] for r in latest(data[table], (key,), cutoff)}
+        if key == 'loan_id':
+            present.update(assets['loan_repayments'])
         for r in rows:
             if active(r) and r.get('created_at', r.get('start_date', ''))[:10] <= cutoff and r[key] not in present:
                 blockers.append(f"{r['name']}: 기준일 이전 잔액이 없습니다.")

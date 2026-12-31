@@ -39,7 +39,7 @@ function shiftRate(value, places) {
  return Number(digits+'e'+(Number(exponent)+places));
 }
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const labels = {kind:'구분',name:'이름',type:'유형',institution:'금융기관',currency:'통화',active:'사용 여부',category:'분류',category_2:'2차 분류',category_3:'3차 분류',portfolio_group:'포트폴리오 묶음',holding_name:'실제 종목명',investment_category:'투자 분류',item:'항목',month:'월',amount:'금액',income_share:'수입 대비',budget_amount:'예산',actual_amount:'실제 소비',budget_remaining:'남은 예산',budget_ratio:'소진율',transaction_count:'건수',flow_type:'흐름',note:'메모',day:'매월 일자',start_month:'시작월',end_month:'종료월',date:'기준일',subcategory:'하위 분류',payment_method:'결제 수단',account_id:'계좌',asset_id:'자산',loan_id:'대출',original_principal:'최초 원금',annual_rate:'연이율 (%)',lease_loan:'전세대출',lease_repayment:'전세 상환금',lease_total:'계산 잔액',dividend_group:'배당 구분',start_date:'시작일',maturity_date:'만기일',balance:'잔액',symbol:'종목 코드',cost_basis:'취득 원가',market_value:'평가액',payment_date:'배당 지급일',gross_amount:'총배당',toss_gross_amount:'토스증권',isa_gross_amount:'ISA',tax_amount:'세금',net_amount:'순배당',trade_date:'매도일',profit:'실현 손익',version:'버전',status:'상태',revision:'리비전',net_worth:'순자산',closed_at:'마감 시각',cost:'취득 원가',unrealized_profit:'평가 손익',dividend_total:'순배당 누계',realized_profit:'실현 손익',total_profit:'총손익',simple_return_pct:'단순 수익률 (%)',value:'값',key:'설정',description:'설명',source_ref:'원본',assets_total:'자산잔액 + 투자',closing_loans:'대출',liabilities_total:'부채',budget_balance:'예산 잔액',portfolio_profit:'투자 손익',display_name:'표시 이름'};
+const labels = {repayment_amount:'누적 상환금',remaining_balance:'대출 잔액',repayment_action:'상환 기록',kind:'구분',name:'이름',type:'유형',institution:'금융기관',currency:'통화',active:'사용 여부',category:'분류',category_2:'2차 분류',category_3:'3차 분류',portfolio_group:'포트폴리오 묶음',holding_name:'실제 종목명',investment_category:'투자 분류',item:'항목',month:'월',amount:'금액',income_share:'수입 대비',budget_amount:'예산',actual_amount:'실제 소비',budget_remaining:'남은 예산',budget_ratio:'소진율',transaction_count:'건수',flow_type:'흐름',note:'메모',day:'매월 일자',start_month:'시작월',end_month:'종료월',date:'기준일',subcategory:'하위 분류',payment_method:'결제 수단',account_id:'계좌',asset_id:'자산',loan_id:'대출',original_principal:'최초 원금',annual_rate:'연이율 (%)',lease_loan:'전세대출',lease_repayment:'전세 상환금',lease_total:'계산 잔액',dividend_group:'배당 구분',start_date:'시작일',maturity_date:'만기일',balance:'잔액',symbol:'종목 코드',cost_basis:'취득 원가',market_value:'평가액',payment_date:'배당 지급일',gross_amount:'총배당',toss_gross_amount:'토스증권',isa_gross_amount:'ISA',tax_amount:'세금',net_amount:'순배당',trade_date:'매도일',profit:'실현 손익',version:'버전',status:'상태',revision:'리비전',net_worth:'순자산',closed_at:'마감 시각',cost:'취득 원가',unrealized_profit:'평가 손익',dividend_total:'순배당 누계',realized_profit:'실현 손익',total_profit:'총손익',simple_return_pct:'단순 수익률 (%)',value:'값',key:'설정',description:'설명',source_ref:'원본',assets_total:'자산잔액 + 투자',closing_loans:'대출',liabilities_total:'부채',budget_balance:'예산 잔액',portfolio_profit:'투자 손익',display_name:'표시 이름'};
 const words = {income:'수입',expense:'소비',investment:'투자 배분',transfer:'계좌 이체',debt_principal:'원금 상환',bank:'은행',cash:'현금',brokerage:'증권',retirement:'퇴직연금',other:'기타',deposit:'예금',property:'부동산',open:'진행 중',preparing:'마감 중',closed:'마감',true:'사용',false:'미사용'};
 const numeric = new Set(['amount','day','original_principal','annual_rate','balance','cost_basis','market_value','gross_amount','tax_amount','net_amount','profit']);
 const moneyKeys = new Set(['amount','budget_amount','actual_amount','budget_remaining','original_principal','balance','cost_basis','market_value','gross_amount','toss_gross_amount','isa_gross_amount','tax_amount','net_amount','profit','net_worth','assets_total','liabilities_total','closing_loans','unrealized_profit','dividend_total','realized_profit','total_profit','budget_balance','portfolio_profit']);
@@ -155,7 +155,7 @@ function card(title, value, hint, highlight=false) { return `<article class="car
 function display(row,key) {
  if (key==='income_share' || key==='budget_ratio') return percentage(row[key]);
  if (key==='annual_rate') return row[key] == null || row[key]==='' ? '—' : annualRateFormat.format(row[key]);
- if (['lease_loan','lease_repayment','lease_total'].includes(key)) return row[key]==null?'—':money(row[key]);
+ if (['lease_loan','lease_repayment','lease_total','repayment_amount','remaining_balance'].includes(key)) return row[key]==null?'—':money(row[key]);
  if (key==='amount' && row[key]===null) return '—';
  if (moneyKeys.has(key)) return money(row[key],row.currency || 'KRW');
  if (key==='closed_at') return row[key] ? new Date(row[key]).toLocaleString('ko-KR',{timeZone:'Asia/Seoul'}) : '—';
@@ -178,7 +178,13 @@ function dividendSymbolCell(symbol) {
  }
  return `<td title="${esc(symbol)}">${esc(prefix+suffix)}</td>`;
 }
+function repaymentAccount(account) {
+ return account?.type==='other' && ['상환금','상환금(원본자산항목)'].includes(account.name.replace(/\s+/g,''));
+}
 function tableCell(row, field, resource) {
+ if (field==='repayment_action') return `<td><button type="button"
+  ${row.repayment_asset_id?`data-edit-deposit="${esc(row.repayment_asset_id)}"`:`data-add-repayment="${esc(row.loan_id)}"`}
+  ${writable?'':'disabled'}>${row.repayment_asset_id?'상환금 기록':'상환금 연결'}</button></td>`;
  if (resource==='dividends' && field==='symbol') return dividendSymbolCell(row.dividend_name || display(row,field));
  if (field==='deposit_actions') return `<td>${row.deposit_actions.map(item=>
   `<button type="button" data-edit-deposit="${esc(item.asset_id)}" aria-label="${esc(item.name)} 잔액 수정" ${writable?'':'disabled'}>잔액 수정</button>`).join('')}</td>`;
@@ -1161,6 +1167,24 @@ async function calculateTaxSalary(form,save) {
   }
  }
 }
+function monthlyTaxPayments(months,payroll) {
+ const grouped=new Map();
+ for (const row of payroll) {
+  const totals=grouped.get(row.month) ?? {regular:0,extra:0};
+  totals[row.payment_type==='extra'?'extra':'regular']+=Number(row.net_pay ?? 0);
+  grouped.set(row.month,totals);
+ }
+ const rows=months.map(month=>{
+  const totals=grouped.get(month);
+  return `<tr><th scope="row">${esc(month)}</th><td>${totals?money(totals.regular):'—'}</td>
+   <td>${totals?money(totals.extra):'—'}</td><td><strong>${totals?money(totals.regular+totals.extra):'—'}</strong></td></tr>`;
+ });
+ const total=[...grouped.values()].reduce((sum,row)=>sum+row.regular+row.extra,0);
+ return panel('월별 지급',`<div class="table-wrap"><table>
+  <thead><tr><th scope="col">월</th><th scope="col">정기급여</th><th scope="col">별도지급</th><th scope="col">차감지급액 합계</th></tr></thead>
+  <tbody>${rows.join('')}</tbody><tfoot><tr><th scope="row" colspan="3">연간 합계</th><td>${money(total)}</td></tr></tfoot>
+ </table></div>`,'','급여명세에 기록된 실제 차감지급액 기준입니다. 연말정산 예상에서 제외한 지급 건도 포함합니다.');
+}
 function taxPage(data, selectedMonth) {
  const {year,payroll,activity,rules,summary,annual_inputs_available,database_url,method_url,withholding,annual_fields={}}=data;
  const regularMonths=new Set(payroll.filter(row=>row.payment_type==='regular').map(row=>row.month));
@@ -1207,7 +1231,8 @@ function taxPage(data, selectedMonth) {
    ?`<a href="${esc(database_url)}" target="_blank" rel="noopener noreferrer">Google Sheets에서 기준 관리</a>`:'','선택한 귀속연도의 Google Sheets 기준으로 계산합니다. 굵은 행은 이번 계산에 적용한 기준입니다. 카드 추가공제는 전통시장·대중교통과 총급여 요건을 충족한 문화체육 사용액을 반영합니다. 자녀에 따른 일반한도 가산은 반영하지 않습니다.');
  return pageTabs('연말정산 세부 메뉴',[
   ['tax-estimate',year+'년 연말정산 예상',estimatePanel],['salary','월급 실수령액 예상',salary],
-  ['statements','월별 급여명세',statements],['standards','공제·세율 기준',standards],
+  ['statements','월별 급여명세',statements],['payments','월별 지급',monthlyTaxPayments(months,payroll)],
+  ['standards','공제·세율 기준',standards],
  ]);
 }
 function openTaxAnnual(field) {
@@ -1528,14 +1553,15 @@ async function render(focusFilter=null) {
   } else if(page==='assets') {
    const [accounts, items, loans, snaps, loanSnaps, summary]=await Promise.all([getCollection('accounts'),getCollection('asset-items'),getCollection('liabilities'),getCollection('asset-snapshots'),getCollection('liability-snapshots'),api('/assets?date='+month+'-'+new Date(Number(year),Number(month.slice(5)),0).getDate())]);
    const k=summary.by_currency.KRW;
-   html=`<div class="cards asset-cards">${card('일반 자산 + 투자',money(k.assets_total),'선택 월말 기준 · KRW',true)}${card('등록 자산',items.length+'개','투자 계좌는 보유종목으로 관리')}</div>`;
+   html=`<div class="cards asset-cards">${card('일반 자산 + 투자',money(k.assets_total),'선택 월말 기준 · KRW',true)}${card('등록 자산',items.filter(item=>!item.repayment).length+'개','투자 계좌는 보유종목으로 관리')}</div>`;
+   const repaymentIds=new Set(items.filter(item=>item.repayment).map(item=>item.asset_id));
    const assetEdit=items.length?`<label>자산 항목 수정 <select id="asset-to-edit">${selectOptions(items.map(item=>[item.asset_id,item.name]),items.length===1?items[0].asset_id:'','수정할 자산 선택')}</select></label>
     <button data-action="edit-asset-item" ${writable?'':'disabled'}>수정</button><button type="button" data-action="delete-asset-item" ${writable?'':'disabled'}>자산 항목 삭제</button>`:'';
    const balanceRows=(summary.balance_groups || []).map(row=>({...row,deposit_actions:
     row.kind==='예적금 잔액'?(summary.deposit_assets || []).filter(item=>item.active && item.group_name===row.name
      && (!row.currency || item.currency===row.currency)):[]}));
    const balances=table(balanceRows,['kind','name','currency','amount','deposit_actions']);
-   const history=`<details class="asset-records"><summary>개별 자산 기록</summary>${table(snaps,['date','asset_id','amount','note'],'asset-snapshots')}</details>`;
+   const history=`<details class="asset-records"><summary>개별 자산 기록</summary>${table(snaps.filter(row=>!repaymentIds.has(row.asset_id)),['date','asset_id','amount','note'],'asset-snapshots')}</details>`;
    const addDeposit=`<button type="button" data-action="add-deposit" ${writable?'':'disabled'}>+ 예적금 추가</button>`;
    const addAccount=accounts.some(account=>!investmentAccount(account) && [true,'TRUE','true',1].includes(account.active))
     ?'':button('accounts');
@@ -1543,10 +1569,17 @@ async function render(focusFilter=null) {
     '선택 월말 기준. 투자 원금은 최신 보유종목의 취득 원가 합계입니다.');
    const lease=table([summary.lease_budget],['lease_loan','lease_repayment','lease_total']);
    const loanRecords=loanSnaps.length?`<details><summary>개별 대출 잔액 기록</summary>${table(loanSnaps,['date','loan_id','balance'],'liability-snapshots')}</details>`:'';
-   const loanPanel=panel('대출',table(loans,['name','original_principal','annual_rate','maturity_date'],'liabilities')
-    +loanRecords+`<h3 class="lease-budget-heading">전세 계산 잔액</h3>${lease}`,button('liabilities'),
-    '선택 월 예산의 전세대출에서 전세 상환금을 뺍니다. 연이율은 % 단위로 입력하세요.');
-   html+=`<details class="loan-disclosure"><summary>대출 보기</summary>${loanPanel}</details>`;
+   const loanRows=loans.map(loan=>({...loan,
+    repayment_asset_id:items.find(item=>item.loan_id===loan.loan_id)?.asset_id,
+    repayment_amount:summary.loan_repayments[loan.loan_id] ?? null,
+    remaining_balance:summary.details.find(row=>row.item_type==='liability' && row.item_id===loan.loan_id)?.amount ?? null,
+   }));
+   const payments=snaps.filter(row=>repaymentIds.has(row.asset_id));
+   const repaymentHistory=payments.length?`<details><summary>개별 상환금 기록</summary>${table(payments,['date','asset_id','amount','note'],'asset-snapshots')}</details>`:'';
+   const loanPanel=panel('대출',table(loanRows,['name','original_principal','annual_rate','maturity_date','repayment_amount','remaining_balance','repayment_action'],'liabilities')
+    +loanRecords+repaymentHistory+`<h3 class="lease-budget-heading">월별 예산의 전세 계산 잔액</h3>${lease}`,button('liabilities'),
+    '상환금은 기준일까지 갚은 원금의 누계로 입력하세요. 상환금을 기록하면 대출 잔액은 최초 원금에서 누적 상환금을 뺀 값입니다. 연이율은 % 단위입니다.');
+   html+=`<details class="loan-disclosure" ${$('.loan-disclosure[open]',workspace)?'open':''}><summary>대출 보기</summary>${loanPanel}</details>`;
   } else if(page==='investments') {
    const [accounts, holdings, gains]=await Promise.all([getCollection('accounts'),getCollection('holdings'),getCollection('realized-gains')]);
    if (sequence!==loadSequence) return;
@@ -1820,6 +1853,7 @@ async function saveDividendBatch(form) {
 async function openEditor(resource, id, flowType, parent=null) {
  const record=id?collections[resource]?.find(r=>r[idKeys[resource]]===id):null;
  for(const related of ['accounts','asset-items','liabilities']) if(schemas[resource].some(k=>({accounts:'account_id','asset-items':'asset_id',liabilities:'loan_id'}[related])===k) && !collections[related]) await getCollection(related);
+ if (resource==='asset-items' && !collections.liabilities) await getCollection('liabilities');
  editor={resource,record};
  $('#editor').classList.remove('dividend-batch-dialog');
  $('#editor-title').textContent=titles[resource]+(record?' 수정':' 추가');
@@ -1847,7 +1881,7 @@ async function openEditor(resource, id, flowType, parent=null) {
   if(detailBudget && key==='item') return '';
   if((flowType==='income' || record?.flow_type==='income') && ['category_2','category_3'].includes(key)) return '';
   let value=record?.[key] ?? ({active:true,currency:investment?(accountById(filters.account)?.currency || 'KRW'):'KRW',account_id:investment?filters.account:'',flow_type:flowType ?? (resource==='budgets'?'expense':undefined),category:resource==='budgets' && flowType!=='income'?(filters.budget[0] ?? ''):'',category_2:filters.budget[1] ?? '',category_3:filters.budget[2] ?? '',month:monthInput.value,start_month:monthInput.value,date:today(),payment_date:today(),trade_date:today(),start_date:today(),tax_amount:0}[key] ?? '');
-  if (!record && ['asset-items','asset-snapshots'].includes(resource) && parent && key in parent) value=parent[key];
+  if (!record && ['accounts','asset-items','asset-snapshots'].includes(resource) && parent && key in parent) value=parent[key];
   if (detailBudget) {
    if (key==='category') value=parent?.category ?? value;
    if (key==='category_2') value=parent?budgetSecond(parent):record?budgetSecond(record):value;
@@ -1858,10 +1892,14 @@ async function openEditor(resource, id, flowType, parent=null) {
   let options=choices?.map(c=>[c,words[c] || c]);
   const fk={account_id:'accounts',asset_id:'asset-items',loan_id:'liabilities'}[key];
   if(fk) options=(collections[fk] || []).filter(r=>{
+   if (key==='asset_id') {
+    const current=collections['asset-items'].find(item=>item.asset_id===(record?.asset_id ?? parent?.asset_id));
+    return Boolean(r.repayment)===Boolean(current?.repayment);
+   }
    if (key!=='account_id') return true;
    if (resource==='asset-items') return !investmentAccount(r);
    return !investment || investmentAccount(r);
-  }).map(r=>[r[idKeys[fk]],r.name]);
+  }).map(r=>[r[idKeys[fk]],key==='account_id' && repaymentAccount(r)?'상환금':r.name]);
   const optional=['note','institution','end_month'].includes(key) || (key==='category_3' && !parent) || (resource==='dividends' && key==='symbol');
   const required=optional?'':'required';
   let field;
@@ -1872,6 +1910,27 @@ async function openEditor(resource, id, flowType, parent=null) {
   const label=detailBudget && key==='category'?'1차 분류':detailBudget && key==='category_2'?'2차 항목':labels[key] || key;
   return `<label>${esc(label)}${field}</label>`;
  }).join('');
+ if (resource==='asset-items') {
+  const root=$('#editor-fields');
+  const account=$('[name="account_id"]',root);
+  const name=$('[name="name"]',root);
+  const category=$('[name="category"]',root);
+  const loans=(collections.liabilities || []).filter(row=>[true,'TRUE','true',1].includes(row.active));
+  name.closest('label').insertAdjacentHTML('afterend',`<label hidden>대출
+   <select name="loan_id" required>${selectOptions(loans.map(row=>[row.loan_id,row.name]),record?.loan_id ?? parent?.loan_id ?? '','대출 선택')}</select></label>`);
+  const loan=$('[name="loan_id"]',root);
+  const syncLoan=()=>{
+   const linked=repaymentAccount(accountById(account.value));
+   loan.disabled=!linked;
+   loan.closest('label').hidden=!linked;
+   for (const field of [name,category]) {
+    field.disabled=linked;
+    field.closest('label').hidden=linked;
+   }
+  };
+  account.addEventListener('change',syncLoan);
+  syncLoan();
+ }
  if(hasInvestmentCategory) {
   const account=$('[name="account_id"]',$('#editor-fields'));
   const category=$('[data-toss-group]',$('#editor-fields'));
@@ -2093,9 +2152,19 @@ workspace.addEventListener('click',async e=>{
    const snapshotId=latest?.date.startsWith(month)?latest.snapshot_id:null;
    await openEditor('asset-snapshots',snapshotId,null,{asset_id:assetId,date:cutoff,amount:latest?.amount ?? ''});
   }
+  else if(el.dataset.addRepayment){
+   if (workspace.hasAttribute('aria-busy')) return;
+   const account=collections.accounts.find(row=>repaymentAccount(row) && [true,'TRUE','true',1].includes(row.active));
+   if (account) {
+    await openEditor('asset-items',null,null,{account_id:account.account_id,loan_id:el.dataset.addRepayment});
+   } else {
+    message('상환금 계좌를 먼저 저장한 뒤 대출에 연결하세요.');
+    await openEditor('accounts',null,null,{name:'상환금',type:'other'});
+   }
+  }
   else if(el.dataset.action==='add-deposit'){
    if (workspace.hasAttribute('aria-busy')) return;
-   const eligible=collections.accounts.filter(account=>!investmentAccount(account) && [true,'TRUE','true',1].includes(account.active));
+   const eligible=collections.accounts.filter(account=>!investmentAccount(account) && !repaymentAccount(account) && [true,'TRUE','true',1].includes(account.active));
    if (!eligible.length) {
     message('예적금을 등록하려면 먼저 일반 계좌를 추가하세요.',true);
     return;

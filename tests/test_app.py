@@ -854,3 +854,41 @@ def test_maple_guild_activity_is_saved_with_weekly_checks(client, send, monkeypa
     assert activity() == {'flagged': ['captain', 'lete'], 'sewer_points': 21, 'hunting_points': {'captain': 12}}
     week = '2026-12-17'
     assert activity() == {'flagged': [], 'sewer_points': 19, 'hunting_points': {}}
+
+
+def test_loan_repayment_assets_are_recorded_once_on_the_linked_debt(send, client, backend):
+    bank = account(send)
+    deposit = add(send, 'asset-items', name='주택청약저축', account_id=bank['account_id'], category='deposit')
+    add(send, 'asset-snapshots', date='2026-10-01', asset_id=deposit['asset_id'], amount=400)
+    add(send, 'asset-snapshots', date='2026-10-31', asset_id=deposit['asset_id'], amount=500)
+    repayment_account = add(send, 'accounts', name='상환금(원본 자산 항목)', type='other', currency='KRW')
+    lease = add(send, 'liabilities', name='전세대출', original_principal=1000, annual_rate=0,
+                start_date='2026-01-01', maturity_date='2027-01-01')
+    other = add(send, 'liabilities', name='학자금', original_principal=300, annual_rate=0,
+                start_date='2026-01-01', maturity_date='2027-01-01')
+    assert send('/asset-items', dict(expected_version=0, account_id=repayment_account['account_id'],
+                                    name='임의 이름', category='other')).status_code == 422
+    payment = add(send, 'asset-items', account_id=repayment_account['account_id'], loan_id=lease['loan_id'])
+    assert payment['name'] == '전세대출'
+    # Simulate the existing Korean name without an explicit link.
+    backend.cells['settings'].pop()
+    backend.cells['asset_items'][-1][3] = '전세상환금'
+    add(send, 'asset-snapshots', date='2026-10-31', asset_id=payment['asset_id'], amount=250)
+    add(send, 'liability-snapshots', date='2026-10-31', loan_id=lease['loan_id'], balance=750)
+    second = add(send, 'asset-items', account_id=repayment_account['account_id'], loan_id=other['loan_id'])
+    add(send, 'asset-snapshots', date='2026-10-31', asset_id=second['asset_id'], amount=100)
+    result = client.get('/api/v1/assets?date=2026-10-31').json['data']
+    assert result['by_currency']['KRW']['assets_total'] == 500
+    assert result['by_currency']['KRW']['liabilities_total'] == 950
+    assert result['loan_repayments'] == {lease['loan_id']: 250, other['loan_id']: 100}
+    add(send, 'budgets', month='2026-10', category='주거비', item='전세대출', amount=1000, flow_type='income')
+    add(send, 'budgets', month='2026-10', category='주거비', item='전세 상환금', amount=250, flow_type='debt_principal')
+    preview = send('/closings/2026-10/preview', {}).json['data']
+    assert preview['closing_loans'] == 950
+    assert next(row for row in client.get('/api/v1/asset-items').json['data']
+                if row['asset_id'] == payment['asset_id'])['name'] == '전세대출'
+    assert send('/asset-items', dict(expected_version=0, account_id=repayment_account['account_id'],
+                                    loan_id=lease['loan_id'])).status_code == 409
+    assert send('/liabilities/' + lease['loan_id'], {'expected_version': 1, 'name': '전세대출 변경'}, 'PATCH').status_code == 200
+    assert next(row for row in client.get('/api/v1/asset-items').json['data']
+                if row['asset_id'] == payment['asset_id'])['name'] == '전세대출 변경'

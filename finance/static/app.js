@@ -2360,6 +2360,7 @@ workspace.addEventListener('submit',async e=>{
  save.disabled=true;
  try {
   const saved=await api('/maple-bosses/plan/'+character.id,'PATCH',{plan});
+  $('#message').hidden=true;
   maplePlanEditing=false;
   if (mapleView.week===saved.week) {
    const updated=mapleView.characters.find(row=>row.id===saved.character);

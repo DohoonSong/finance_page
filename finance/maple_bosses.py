@@ -97,7 +97,7 @@ def save_character_plan(repo, request_id, character, variants):
         write = setting_update(raw, key, json.dumps(variants, separators=(',', ':')))
         return [[write]], {'character': character, 'plan': variants}
 
-    return repo.mutate(request_id, ['maple_boss_plan', character, variants], plan)
+    return repo.mutate(request_id, ['maple_boss_plan', character, variants], plan, tabs=('settings',))
 
 
 def weekly_clears(data, week):

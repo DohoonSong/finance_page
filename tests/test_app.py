@@ -892,3 +892,18 @@ def test_loan_repayment_assets_are_recorded_once_on_the_linked_debt(send, client
     assert send('/liabilities/' + lease['loan_id'], {'expected_version': 1, 'name': '전세대출 변경'}, 'PATCH').status_code == 200
     assert next(row for row in client.get('/api/v1/asset-items').json['data']
                 if row['asset_id'] == payment['asset_id'])['name'] == '전세대출 변경'
+
+
+def test_maple_plan_save_reads_only_settings_before_and_after_write(send, backend, monkeypatch):
+    from unittest.mock import Mock
+
+    read = Mock(wraps=backend.read)
+    monkeypatch.setattr(backend, 'read', read)
+    result = send('/maple-bosses/plan/lara', {'plan': ['zakum']}, 'PATCH', rid='maple-plan-scoped')
+    assert result.status_code == 200
+    assert result.json['data']['plan'] == ['zakum']
+    assert [args for args, _ in read.call_args_list] == [(('settings',),), (('settings',),)]
+    read.reset_mock()
+    retry = send('/maple-bosses/plan/lara', {'plan': ['zakum']}, 'PATCH', rid='maple-plan-scoped')
+    assert retry.json['data']['plan'] == ['zakum']
+    read.assert_not_called()

@@ -2359,10 +2359,15 @@ workspace.addEventListener('submit',async e=>{
  mapleSaving=true;
  save.disabled=true;
  try {
-  await api('/maple-bosses/plan/'+character.id,'PATCH',{plan});
+  const saved=await api('/maple-bosses/plan/'+character.id,'PATCH',{plan});
   maplePlanEditing=false;
-  await render();
-  $('[data-maple-plan="edit"]',workspace)?.focus({preventScroll:true});
+  if (mapleView.week===saved.week) {
+   const updated=mapleView.characters.find(row=>row.id===saved.character);
+   updated.plan=saved.plan;
+   refreshMapleBossPanel('[data-maple-plan="edit"]');
+  } else {
+   await render();
+  }
  } catch (error) {
   message(error.message,true);
  } finally {

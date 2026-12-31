@@ -33,8 +33,8 @@ class MemorySheets:
     def __init__(self):
         self.cells = {k: [v.copy()] for k, v in SCHEMA.items()}
 
-    def read(self):
-        return copy.deepcopy(self.cells)
+    def read(self, tabs=SCHEMA):
+        return {tab: copy.deepcopy(self.cells[tab]) for tab in tabs}
 
     def apply(self, operations):
         for op in operations:
@@ -58,9 +58,9 @@ class GoogleSheets:
             self._book = client.open_by_key(self.spreadsheet_id)
         return self._book
 
-    def read(self):
-        result = self.book.values_batch_get([f"'{tab}'" for tab in SCHEMA], params={'valueRenderOption': 'UNFORMATTED_VALUE'})
-        return {tab: result['valueRanges'][i].get('values', []) for i, tab in enumerate(SCHEMA)}
+    def read(self, tabs=SCHEMA):
+        result = self.book.values_batch_get([f"'{tab}'" for tab in tabs], params={'valueRenderOption': 'UNFORMATTED_VALUE'})
+        return {tab: result['valueRanges'][i].get('values', []) for i, tab in enumerate(tabs)}
 
     def apply(self, operations):
         if not operations:
@@ -105,13 +105,13 @@ class Repository:
         except Timeout as exc:
             raise AppError('저장소가 사용 중입니다. 같은 request-id로 재시도하세요.', 503, 'store_busy') from exc
 
-    def raw(self):
+    def raw(self, tabs=None):
         try:
-            raw = self.backend.read()
+            raw = self.backend.read() if tabs is None else self.backend.read(tabs)
         except Exception as exc:
             raise AppError('Google Sheets 연결을 확인하세요.', 503, 'store_unavailable') from exc
-        for tab, fields in SCHEMA.items():
-            if not raw.get(tab) or raw[tab][0] != fields:
+        for tab in SCHEMA if tabs is None else tabs:
+            if not raw.get(tab) or raw[tab][0] != SCHEMA[tab]:
                 raise AppError(f'{tab}: 헤더가 인계 문서의 스키마와 다릅니다.', 503, 'schema_mismatch')
         return raw
 
@@ -119,11 +119,13 @@ class Repository:
     def records(raw):
         return {tab: [dict(zip(SCHEMA[tab], row + [''] * (len(SCHEMA[tab]) - len(row)))) for row in rows[1:] if row and row[0] != ''] for tab, rows in raw.items()}
 
-    def _recover(self):
+    def _recover(self, validated_request=None, tabs=None):
         with self.db() as db:
             pending = db.execute('SELECT id, plan FROM requests WHERE done=0 ORDER BY rowid').fetchall()
         for rid, plan in pending:
-            self.raw()  # Never replay into an incompatible schema.
+            validated = rid == validated_request
+            if not validated:
+                self.raw()  # Never replay into an incompatible schema.
             for operations in json.loads(plan):
                 try:
                     self.backend.apply(operations)
@@ -139,7 +141,7 @@ class Repository:
                     logger.warning('Sheets write failed request_id=%s', rid)
                     self._write_pending()
                 try:
-                    raw = self.raw()
+                    raw = self.raw(tabs if validated else None)
                 except AppError as exc:
                     logger.warning('Sheets read-back failed request_id=%s code=%s', rid, exc.code)
                     self._write_pending('저장 후 Google Sheets를 다시 읽지 못했습니다. 연결과 시트 헤더를 확인하세요.')
@@ -169,7 +171,7 @@ class Repository:
             self.cache = (generation, time.monotonic(), records)
             return copy.deepcopy(records)
 
-    def mutate(self, request_id, payload, planner):
+    def mutate(self, request_id, payload, planner, *, tabs=None):
         fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
         with self.locked():
             self._recover()
@@ -179,11 +181,13 @@ class Repository:
                 if previous[0] != fingerprint:
                     raise AppError('request-id가 다른 요청에 이미 사용되었습니다.', 409, 'idempotency_conflict')
                 return json.loads(previous[1])
-            raw = self.raw()
+            raw = self.raw(tabs)
             plan, result = planner(raw, self.records(raw))
+            if tabs is not None and any(op['tab'] not in tabs for group in plan for op in group):
+                raise RuntimeError('Write plan targets a tab outside its validated scope')
             with self.db() as db:
                 db.execute('INSERT INTO requests(id,fingerprint,plan,result) VALUES (?,?,?,?)', (request_id, fingerprint, json.dumps(plan), json.dumps(result)))
-            self._recover()
+            self._recover(request_id if tabs is not None else None, tabs)
             return result
 
 

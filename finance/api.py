@@ -245,7 +245,8 @@ def maple_bosses():
 
 @bp.patch('/maple-bosses/plan/<character>')
 def maple_boss_plan(character):
-    return ok(save_character_plan(repository(), g.request_id, character, body(('plan',)).get('plan')))
+    saved = save_character_plan(repository(), g.request_id, character, body(('plan',)).get('plan'))
+    return ok({**saved, 'week': current_week()})
 
 
 @bp.get('/dashboard')
